@@ -1,10 +1,10 @@
 (() => {
   "use strict";
 
-  // DEVILISH - 5 Epic Trials & The Infernal Sovereign + 20 Extra Levels
+  // DEVILISH - 20 Trials of Flame & Steel
   // HTML5 Canvas + Web Audio API platformer with visible hazards, persistent level order, & Hand Cam.
 
-  const State = { TITLE: 0, PLAY: 1, DEAD: 2, WON: 3, END: 4, BOSS: 5, SCENE: 6, EDITOR: 7, GAMEOVER: 8 };
+  const State = { TITLE: 0, PLAY: 1, DEAD: 2, WON: 3, END: 4, BOSS: 5, SCENE: 6, EDITOR: 7 };
 
   const TS = 32;
   const COLS = 40;
@@ -12,18 +12,7 @@
   const W = 1280.0;
   const H = 704.0;
   const LEVEL_COUNT = 20;
-  const MAIN_LEVEL_COUNT = 5;
-  const STORAGE_TLIMIT_KEY = "devilish_time_limit";
-  const STORAGE_TIMER_OFF_KEY = "devilish_timer_off";
-  const STORAGE_LIVES_KEY = "devilish_max_lives";
-  let timerDisabled = localStorage.getItem(STORAGE_TIMER_OFF_KEY) === "1";
-  let TIME_LIMIT = Math.max(60, Number(localStorage.getItem(STORAGE_TLIMIT_KEY)) || 600.0); // default 10 minutes (changeable from main menu)
-  let maxLives = (() => {
-    const raw = localStorage.getItem(STORAGE_LIVES_KEY);
-    if (raw === null) return 5;
-    const n = parseInt(raw, 10);
-    return Number.isInteger(n) && n >= 0 ? clamp(n, 0, 99) : 5;
-  })();
+  const TIME_LIMIT = 600.0; // 10 minutes
   const LOCK_PASSCODE = "0000";
   const PLAY_PASSCODE = "0000";
 
@@ -34,13 +23,11 @@
   const STORAGE_MUTE_KEY = "devilish_muted";
   const STORAGE_CLEARS_KEY = "devilish_clears";
 
-  // Gesture controls (Webcam + MediaPipe HandLandmarker + low-latency local fallback)
-  const GESTURE_RAMP = 0.045;
-  const GESTURE_HOLD_GRACE = 0.10;
-  const GESTURE_TIMEOUT = 0.35;
-  const GESTURE_ALPHA = 0.94;
-  const GESTURE_LEAD = 0.045; // seconds of look-ahead used to hide camera/inference delay
-  const PALM_RELEASE_FRAMES = 2; // closed-hand frames needed before the jump re-arms (stops flicker double-jumps)
+  // Gesture controls (Webcam + MediaPipe HandLandmarker + local fallback)
+  const GESTURE_RAMP = 0.105;
+  const GESTURE_HOLD_GRACE = 0.30;
+  const GESTURE_TIMEOUT = 0.90;
+  const GESTURE_ALPHA = 0.62;
 
   // Player tuning (bigger hero + consistent full-height jump on every tap)
   const PW = 25.0;
@@ -57,6 +44,11 @@
   const SPRING_V = -960.0;
 
   // Crumbling platform timings (clearly telegraphed, never instant)
+  const SOLID_TILES = "#fi<>";
+  const ICE_ACC = 620.0;
+  const ICE_FRIC = 230.0;
+  const BELT_SPEED = 95.0;
+  let underTile = ".";
   const CRUMBLE_DELAY = 0.75;
   const CRUMBLE_RESPAWN = 1.8;
 
@@ -69,34 +61,18 @@
 
   const canvas = document.getElementById("game");
   const stage = document.getElementById("stage");
-  const ctx = canvas.getContext("2d", { alpha: false });
+  const ctx = canvas.getContext("2d");
 
   const mainMenu = document.getElementById("main-menu");
   const playBtn = document.getElementById("play-btn");
-  const extraLevelsBtn = document.getElementById("extra-levels-btn");
   const settingsOpenBtn = document.getElementById("settings-open-btn");
   const controlsOpenBtn = document.getElementById("controls-open-btn");
   const menuCamBtn = document.getElementById("menu-cam-btn");
   const menuOrderSummary = document.getElementById("menu-order-summary");
-  const menuLivesSummary = document.getElementById("menu-lives-summary");
   const menuCloakSummary = document.getElementById("menu-cloak-summary");
   const menuClearsSummary = document.getElementById("menu-clears-summary");
   const menuTimeSummary = document.getElementById("menu-time-summary");
 
-  const timerOpenBtn = document.getElementById("timer-open-btn");
-  const timerOverlay = document.getElementById("timer-overlay");
-  const timerValue = document.getElementById("timer-value");
-  const timerMsg = document.getElementById("timer-msg");
-  const timerOffBtn = document.getElementById("timer-off-btn");
-
-  const livesOpenBtn = document.getElementById("lives-open-btn");
-  const livesOverlay = document.getElementById("lives-overlay");
-  const livesValue = document.getElementById("lives-value");
-  const livesMinusBtn = document.getElementById("lives-minus");
-  const livesPlusBtn = document.getElementById("lives-plus");
-  const livesDoneBtn = document.getElementById("lives-done");
-  const shiftOverlay = document.getElementById("shift-overlay");
-  const shiftCurrent = document.getElementById("shift-current");
   const pauseBtn = document.getElementById("pause-btn");
   const pauseOverlay = document.getElementById("pause-overlay");
   const pauseResumeBtn = document.getElementById("pause-resume-btn");
@@ -133,27 +109,12 @@
   const settingsSoundBtn = document.getElementById("settings-sound-btn");
   const settingsResetStats = document.getElementById("settings-reset-stats");
   const settingsCloseBtn = document.getElementById("settings-close-btn");
-  const musicOpenBtn = document.getElementById("music-open-btn");
-  const musicOverlay = document.getElementById("music-overlay");
-  const musicLevelTab = document.getElementById("music-level-tab");
-  const musicBossTab = document.getElementById("music-boss-tab");
-  const musicTrackSelect = document.getElementById("music-track");
-  const musicStartInput = document.getElementById("music-start");
-  const musicEndInput = document.getElementById("music-end");
-  const musicStartValue = document.getElementById("music-start-value");
-  const musicEndValue = document.getElementById("music-end-value");
-  const musicVolumeInput = document.getElementById("music-volume");
-  const musicVolumeValue = document.getElementById("music-volume-value");
-  const musicPreviewBtn = document.getElementById("music-preview-btn");
-  const musicStopBtn = document.getElementById("music-stop-btn");
-  const musicCloseBtn = document.getElementById("music-close-btn");
-  const musicStatus = document.getElementById("music-status");
 
   const controlsOverlay = document.getElementById("controls-overlay");
   const controlsCloseBtn = document.getElementById("controls-close-btn");
 
   const camPreview = document.getElementById("cam-preview");
-  const camCtx = camPreview.getContext("2d", { alpha: false });
+  const camCtx = camPreview.getContext("2d");
   const camBtn = document.getElementById("cam-btn");
   const camVideo = document.getElementById("cam-video");
 
@@ -199,16 +160,12 @@
   }
 
   let state = State.TITLE;
-  let runMode = "main"; // "main" (5 levels) | "extra" (20 extra levels) | "editor"
-  let mainIdx = 0;
   let levelOrder = loadSavedOrder();
   let orderPos = 0;
   let levelIdx = 0;
   let level = null;
   let grid = [];
   let startCell = { x: 2, y: 19 };
-  let checkpoint = null;
-  let checkpointToastT = 0.0;
   let crumbles = new Map();
   let ents = [];
   let springAnim = new Map();
@@ -224,10 +181,9 @@
   let animT = 0.0;
 
   let deaths = 0;
-  let livesLeft = maxLives;
   let totalTime = 0.0;
   let limitTime = Number(localStorage.getItem(STORAGE_TIME_KEY)) || 0.0;
-  let isLocked = !timerDisabled && (localStorage.getItem(STORAGE_LOCK_KEY) === "1" || limitTime >= TIME_LIMIT);
+  let isLocked = localStorage.getItem(STORAGE_LOCK_KEY) === "1" || limitTime >= TIME_LIMIT;
   let cloakIdx = clamp(parseInt(localStorage.getItem(STORAGE_CLOAK_KEY) || "0", 10) || 0, 0, CLOAK_THEMES.length - 1);
   let isMuted = localStorage.getItem(STORAGE_MUTE_KEY) === "1";
   let totalClears = parseInt(localStorage.getItem(STORAGE_CLEARS_KEY) || "0", 10) || 0;
@@ -245,17 +201,11 @@
   let isPaused = false;
   let lockShown = false;
   let playPassOpen = false;
-  let playPassTarget = "main"; // "main" | "extra"
   let orderModalOpen = false;
   let orderContext = "play"; // "play" | "settings"
   let settingsModalOpen = false;
-  let musicModalOpen = false;
   let controlsModalOpen = false;
   let tuningOverlay = null;
-  let timerModalOpen = false;
-  let livesModalOpen = false;
-  let shiftModalOpen = false;
-  let shiftPos = 0;
 
   let levelTime = 0.0;
   let shake = 0.0;
@@ -282,40 +232,28 @@
   let gAge = 999.0;
   let gJumpCooldown = 0.0;
   let gSmoothedX = null;
-  let gVx = 0.0; // hand x velocity (screen widths / second)
-  let gLastResultAt = 0;
-  let gPalmMiss = 0;
-  let gMoving = false; // zone hysteresis
-  let gSendAt = 0;
-  let gLatencyMs = 0;
   let gLastLms = null;
   let gLastVideoTime = -1;
-  let gLastPreviewVideoTime = -1;
   let gLastDetectVideoTime = -1;
   let gLastFrameAdvanceAt = 0;
   let gLastDetectAt = 0;
   let gLastDetectTs = 0;
   let gDetectErrors = 0;
-  let gForceCpu = false;
+  let gForceCpu = true;
   let gFallbackMode = false;
   let gFallbackY = 0.6;
   let gPrevGrayFrame = null;
   let gRecreatingLandmarker = false;
   let gRestartingCam = false;
   let gPumpRafId = 0;
-  let gVfcId = 0;
   let handLandmarker = null;
   let visionFileset = null;
   let visionModule = null;
   let camStream = null;
   const camProcCanvas = document.createElement("canvas");
-  camProcCanvas.width = 192;
-  camProcCanvas.height = 144;
+  camProcCanvas.width = 256;
+  camProcCanvas.height = 192;
   const camProcCtx = camProcCanvas.getContext("2d", { willReadFrequently: true });
-  const camSendCanvas = document.createElement("canvas");
-  camSendCanvas.width = 192;
-  camSendCanvas.height = 144;
-  const camSendCtx = camSendCanvas.getContext("2d", { alpha: false });
 
   let parts = [];
   let embers = [];
@@ -338,7 +276,6 @@
   // --------------------------------------------------------------------------
   let audioCtx = null;
   let masterGain = null;
-  let compressor = null;
   const sfxBuffers = {};
 
   function makeSfxBuffer(ac, f0, f1, dur, vol, wave, noise) {
@@ -371,17 +308,9 @@
       const AC = window.AudioContext || window.webkitAudioContext;
       if (!AC) return;
       audioCtx = new AC();
-      compressor = audioCtx.createDynamicsCompressor();
-      compressor.threshold.value = -14;
-      compressor.knee.value = 18;
-      compressor.ratio.value = 6;
-      compressor.attack.value = 0.004;
-      compressor.release.value = 0.15;
-      compressor.connect(audioCtx.destination);
-
       masterGain = audioCtx.createGain();
-      masterGain.gain.value = isMuted ? 0.0 : 0.65;
-      masterGain.connect(compressor);
+      masterGain.gain.value = isMuted ? 0.0 : 0.5;
+      masterGain.connect(audioCtx.destination);
 
       sfxBuffers.jump = makeSfxBuffer(audioCtx, 260, 620, 0.14, 0.28, 0, 0.0);
       sfxBuffers.land = makeSfxBuffer(audioCtx, 120, 60, 0.06, 0.3, 1, 0.5);
@@ -390,691 +319,11 @@
       sfxBuffers.boing = makeSfxBuffer(audioCtx, 180, 900, 0.3, 0.35, 1, 0.0);
       sfxBuffers.vanish = makeSfxBuffer(audioCtx, 300, 90, 0.15, 0.25, 1, 0.6);
       sfxBuffers.respawn = makeSfxBuffer(audioCtx, 420, 760, 0.14, 0.2, 1, 0.0);
-      startMusic();
     }
     if (audioCtx && audioCtx.state === "suspended") {
       audioCtx.resume();
     }
   }
-
-  // Unlock audio automatically on first pointer interaction anywhere
-  window.addEventListener("pointerdown", () => {
-    ensureAudio();
-  }, { passive: true });
-
-  // --------------------------------------------------------------------------
-  // Procedural music: intense boss fights, 4 distinct level themes, & animations
-  // --------------------------------------------------------------------------
-  const music = { gain: null, timer: null, mode: null, step: 0, nextT: 0, noise: null };
-
-  function mFreq(m) {
-    return 440 * Math.pow(2, (m - 69) / 12);
-  }
-  function mTone(midi, t, dur, type, vol, lp, detune = 0) {
-    const o = audioCtx.createOscillator();
-    const g = audioCtx.createGain();
-    o.type = type;
-    o.frequency.value = mFreq(midi);
-    if (detune) o.detune.value = detune;
-    g.gain.setValueAtTime(0.0001, t);
-    g.gain.exponentialRampToValueAtTime(Math.max(0.0002, vol), t + 0.01);
-    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
-    let out = o;
-    if (lp) {
-      const f = audioCtx.createBiquadFilter();
-      f.type = "lowpass";
-      f.frequency.value = lp;
-      o.connect(f);
-      out = f;
-    }
-    out.connect(g);
-    g.connect(music.gain);
-    o.start(t);
-    o.stop(t + dur + 0.04);
-  }
-  function mKick(t, vol, punch = 165) {
-    const o = audioCtx.createOscillator();
-    const g = audioCtx.createGain();
-    o.frequency.setValueAtTime(punch, t);
-    o.frequency.exponentialRampToValueAtTime(38, t + 0.13);
-    g.gain.setValueAtTime(vol, t);
-    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.19);
-    o.connect(g);
-    g.connect(music.gain);
-    o.start(t);
-    o.stop(t + 0.21);
-  }
-  function mSnare(t, vol) {
-    mTone(56, t, 0.07, "triangle", vol * 0.45, 700);
-    mNoise(t, 0.13, vol, 1400);
-  }
-  function mNoise(t, dur, vol, hp) {
-    if (!music.noise) {
-      const len = audioCtx.sampleRate;
-      const buf = audioCtx.createBuffer(1, len, audioCtx.sampleRate);
-      const d = buf.getChannelData(0);
-      for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
-      music.noise = buf;
-    }
-    const s = audioCtx.createBufferSource();
-    s.buffer = music.noise;
-    const f = audioCtx.createBiquadFilter();
-    f.type = "highpass";
-    f.frequency.value = hp;
-    const g = audioCtx.createGain();
-    g.gain.setValueAtTime(Math.max(0.0002, vol), t);
-    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
-    s.connect(f);
-    f.connect(g);
-    g.connect(music.gain);
-    s.start(t);
-    s.stop(t + dur + 0.02);
-  }
-
-  function musicMode() {
-    if (isLocked || lockShown) return null;
-    if (state === State.BOSS) return "boss2";
-    if (state === State.TITLE) return "title";
-    if (state === State.END) return "end";
-    if (state === State.GAMEOVER) return "title";
-    if (state === State.PLAY || state === State.DEAD || state === State.WON) {
-      const themeIdx = levelIdx >= 0 ? levelIdx % 4 : 0;
-      return `level${themeIdx}`;
-    }
-    return null;
-  }
-
-  function bossIntensity() {
-    if (!boss) return 0.0;
-    const prog = clamp(boss.dodged / Math.max(1, boss.total), 0, 1);
-    const lost = clamp(3 - (boss.hearts || 0), 0, 3) * 0.1;
-    return clamp(prog + lost, 0, 1);
-  }
-
-  // One 16th-note step of procedural music
-  function musicStep(mode, s, t) {
-    const bar = Math.floor(s / 16) % 4;
-    const st = s % 16;
-
-    if (mode === "boss1" || mode === "boss2") {
-      // Intense, fast-paced boss battle music
-      const k = bossIntensity();
-      const finalBoost = mode === "boss2" ? 0.25 : 0.0;
-      const intensity = clamp(k + finalBoost, 0, 1);
-      const r = (mode === "boss2" ? 29 : 31) + [0, 1, 3, 6][bar]; // Phrygian dominant + tritone tension
-
-      // Relentless driving bass (double-layered sawtooth)
-      const bassNote = r + (st % 4 === 2 ? 12 : st % 8 === 7 ? 1 : 0);
-      mTone(bassNote, t, 0.11, "sawtooth", 0.24, 950 + intensity * 1200);
-      mTone(bassNote - 12, t, 0.11, "square", 0.13, 350);
-
-      // Heavy double-kick + thunderous snare + rapid fills
-      if (st % 4 === 0 || (intensity > 0.2 && (st === 6 || st === 10)) || (intensity > 0.55 && st % 2 === 0 && st >= 12)) {
-        mKick(t, 0.85, 190);
-      }
-      if (st === 4 || st === 12) mSnare(t, 0.42);
-      if (bar === 3 && st >= 10 && st % 2 === (intensity > 0.5 ? 0 : 1)) {
-        mSnare(t, 0.22 + (st - 10) * 0.04);
-      }
-      mNoise(t, 0.03, 0.11 + intensity * 0.09, 7500);
-
-      // Aggressive power chord stabs
-      if (st === 0 || st === 6 || st === 10) {
-        mTone(r + 12, t, 0.18, "sawtooth", 0.11, 2200, -7);
-        mTone(r + 19, t, 0.18, "sawtooth", 0.10, 2200, 7);
-      }
-
-      // Urgent Devil-throne lead melody
-      const bossMel = [24, -1, 25, 24, 27, -1, 24, 22, 24, -1, 30, 29, 27, 25, 24, 19];
-      const mOff = bossMel[st];
-      if (mOff >= 0) {
-        mTone(r + mOff, t, 0.13, "sawtooth", 0.12 + intensity * 0.06, 3400);
-        if (intensity > 0.45) {
-          mTone(r + mOff + 12, t, 0.08, "square", 0.05, 4200);
-        }
-      }
-      return;
-    }
-
-    if (mode === "level0") {
-      // Castle Hall Theme (A minor, crisp chiptune-synth adventure march)
-      const r = 45 + [0, -2, -4, -5][bar];
-      if ([0, 2, 4, 6, 8, 10, 12, 14].includes(st)) {
-        mTone(r - 12 + (st % 4 === 2 ? 12 : 0), t, 0.13, "sawtooth", 0.19, 650);
-      }
-      if (st === 0 || st === 8 || st === 10) mKick(t, 0.62);
-      if (st === 4 || st === 12) mSnare(t, 0.25);
-      if (st % 2 === 1) mNoise(t, 0.03, 0.08, 7000);
-      const mel = [12, -1, 15, -1, 19, 17, 15, -1, 14, -1, 15, 17, 19, -1, 12, -1];
-      if (mel[st] >= 0) mTone(r + mel[st], t, 0.17, "square", 0.09, 2600);
-      return;
-    }
-
-    if (mode === "level1") {
-      // Molten Cavern Theme (E minor, syncopated industrial groove)
-      const r = 40 + [0, 3, 5, 2][bar];
-      if ([0, 3, 6, 8, 11, 14].includes(st)) {
-        mTone(r - 12, t, 0.15, "sawtooth", 0.22, 520 + (st % 6) * 60);
-      }
-      if (st === 0 || st === 3 || st === 8) mKick(t, 0.66, 145);
-      if (st === 4 || st === 12 || (bar === 3 && st === 15)) mSnare(t, 0.28);
-      if (st % 2 === 0) mNoise(t, 0.035, 0.07, 6200);
-      const arp = [12, 15, 19, 24, 19, 15, 14, 15];
-      if (st % 2 === 0) mTone(r + arp[(st >> 1) % 8], t, 0.12, "triangle", 0.12, 2200);
-      return;
-    }
-
-    if (mode === "level2") {
-      // Clockwork Spire Theme (D minor, fast baroque arpeggios & driving pulse)
-      const r = 38 + [0, 5, 3, 7][bar];
-      if (st % 4 === 0) mKick(t, 0.58);
-      if (st === 4 || st === 12) mSnare(t, 0.22);
-      if (st % 2 === 1) mNoise(t, 0.025, 0.09, 8500);
-      mTone(r + (st % 2 === 0 ? 0 : 12), t, 0.1, "triangle", 0.18, 900);
-      const baroq = [12, 19, 15, 19, 24, 19, 15, 19, 14, 21, 17, 21, 26, 21, 17, 14];
-      mTone(r + baroq[st], t, 0.09, "square", 0.075, 2800);
-      return;
-    }
-
-    if (mode === "level3") {
-      // Crimson Ascent Theme (C# minor, urgent high-energy finale climb)
-      const r = 37 + [0, 8, 5, 7][bar];
-      if (st % 2 === 0) mTone(r + (st % 4 === 2 ? 12 : 0), t, 0.11, "sawtooth", 0.20, 900);
-      if (st === 0 || st === 6 || st === 8) mKick(t, 0.68);
-      if (st === 4 || st === 12) mSnare(t, 0.30);
-      mNoise(t, 0.02, 0.07, 7800);
-      const lead = [24, -1, 24, 27, 29, -1, 27, 24, 23, -1, 24, 27, 31, -1, 29, 27];
-      if (lead[st] >= 0) mTone(r + lead[st], t, 0.14, "sawtooth", 0.10, 3100);
-      return;
-    }
-
-    if (mode === "scene_intro") {
-      // Cutscene Intro Animation: mysterious music-box + dark story tension
-      const r = 41 + [0, 3, 1, -2][bar]; // F minor
-      if (st === 0) {
-        for (const off of [0, 3, 7]) mTone(r + off, t, 16 * music.sixteenth * 1.04, "triangle", 0.12, 1100);
-        mTone(r - 12, t, 16 * music.sixteenth, "sine", 0.18, 380);
-      }
-      const box = [12, -1, 19, -1, 15, -1, 24, -1, 22, -1, 19, -1, 15, -1, 14, -1];
-      if (box[st] >= 0) mTone(r + 12 + box[st], t, 0.55, "sine", 0.10, 3400);
-      if (st === 0 || st === 8) mKick(t, 0.28, 120);
-      if (scene && scene.i >= 1 && st === 12) mTone(r + 1, t, 0.4, "sawtooth", 0.07, 650);
-      return;
-    }
-
-    if (mode === "scene_outro") {
-      // Cutscene Outro Animation: warm, emotional reunion theme
-      const r = 41 + [0, 5, 7, 0][bar]; // F major
-      if (st === 0) {
-        for (const off of [0, 4, 7, 11]) mTone(r + off, t, 16 * music.sixteenth * 1.05, "triangle", 0.11, 1600);
-        mTone(r - 12, t, 16 * music.sixteenth, "sine", 0.18, 420);
-      }
-      const chimes = [12, -1, 16, -1, 19, -1, 24, -1, 21, -1, 19, -1, 16, -1, 14, -1];
-      if (chimes[st] >= 0) mTone(r + 12 + chimes[st], t, 0.6, "sine", 0.11, 3800);
-      if (st === 0 || st === 10) mKick(t, 0.24, 110);
-      return;
-    }
-
-    if (mode === "title") {
-      // Main Menu: moody dark-castle atmosphere
-      const r = 45 + [0, 5, 3, 2][bar];
-      if (st === 0) {
-        for (const off of [0, 3, 7]) mTone(r + off, t, 16 * music.sixteenth * 1.05, "triangle", 0.10, 1000);
-        mTone(r - 12, t, 16 * music.sixteenth, "sine", 0.16, 360);
-      }
-      if ([0, 6, 10, 14].includes(st)) {
-        const sc = [12, 15, 19, 22, 19, 15];
-        mTone(r + sc[(s + st) % sc.length], t, 0.5, "sine", 0.09, 2600);
-      }
-      if (st === 0 || st === 8) mKick(t, 0.26, 120);
-      return;
-    }
-
-    if (mode === "end") {
-      // Victory Screen: triumphant fanfare
-      const r = 48 + [0, 5, 7, 0][bar];
-      if (st === 0) {
-        for (const off of [0, 4, 7]) mTone(r + off, t, 12 * music.sixteenth, "triangle", 0.12, 1800);
-      }
-      if (st % 4 === 0) mKick(t, 0.45);
-      if (st === 4 || st === 12) mSnare(t, 0.20);
-      const fanfare = [12, -1, 16, 19, 24, -1, 19, -1, 21, -1, 19, 16, 19, -1, 24, -1];
-      if (fanfare[st] >= 0) mTone(r + fanfare[st], t, 0.22, "square", 0.08, 2800);
-    }
-  }
-
-  function musicTick() {
-    // Keep the HTML audio soundtrack in sync even if Web Audio is unavailable.
-    syncCustomMusicToGame();
-    if (!audioCtx || audioCtx.state !== "running") return;
-    const mode = musicMode();
-    const now = audioCtx.currentTime;
-    const isBoss = mode === "boss1" || mode === "boss2";
-    const customTrackActive = customMusicGroup !== null && !customMusicAudio.paused;
-    const customMusicOwnsThisState = customMusicSessionActive && (
-      state === State.PLAY || state === State.DEAD || state === State.WON ||
-      state === State.BOSS || state === State.END || state === State.GAMEOVER
-    );
-    const target = (customTrackActive || customMusicOwnsThisState) ? 0.0 : !mode ? 0.0 : isPaused ? 0.08 : isAnyModalOpen() ? 0.18 : isBoss ? 0.65 : mode.startsWith("level") ? 0.50 : mode.startsWith("scene") ? 0.48 : 0.36;
-    music.gain.gain.setTargetAtTime(target, now, 0.12);
-    if (mode !== music.mode) {
-      music.mode = mode;
-      music.step = 0;
-      music.nextT = now + 0.04;
-    }
-    if (!mode || customMusicOwnsThisState) return;
-    if (music.nextT < now - 0.4) music.nextT = now + 0.04;
-    while (music.nextT < now + 0.2) {
-      let bpm = 90;
-      if (mode === "boss1") bpm = 162 + bossIntensity() * 32;
-      else if (mode === "boss2") bpm = 172 + bossIntensity() * 30;
-      else if (mode === "level0") bpm = 126;
-      else if (mode === "level1") bpm = 134;
-      else if (mode === "level2") bpm = 140;
-      else if (mode === "level3") bpm = 146;
-      else if (mode === "scene_intro") bpm = 78;
-      else if (mode === "scene_outro") bpm = 86;
-      else if (mode === "title") bpm = 92;
-      else if (mode === "end") bpm = 116;
-
-      music.sixteenth = 60 / bpm / 4;
-      musicStep(mode, music.step, music.nextT);
-      music.nextT += music.sixteenth;
-      music.step += 1;
-    }
-  }
-
-  function startMusic() {
-    if (music.timer) return;
-    music.gain = audioCtx.createGain();
-    music.gain.gain.value = 0.0;
-    music.gain.connect(masterGain);
-    music.sixteenth = 0.12;
-    music.timer = setInterval(musicTick, 30);
-  }
-
-  // User-selectable MP3 soundtrack. Level and boss settings are stored separately.
-  const CUSTOM_TRACKS = {
-    "01. Vitality.mp3": { title: "01. Vitality", duration: 227.239 },
-    "02. Apropos.mp3": { title: "02. Apropos", duration: 326.296 },
-    "03. Epitomize.mp3": { title: "03. Epitomize", duration: 260.624 },
-  };
-  const CUSTOM_MUSIC_KEY = "devilish_custom_music_v1";
-  const customMusicAudio = new Audio();
-  customMusicAudio.preload = "auto";
-  customMusicAudio.loop = false;
-  let customMusicSettings = loadCustomMusicSettings();
-  let customMusicGroup = null;
-  let customMusicPreview = false;
-  let customMusicLastGroup = null;
-  let customMusicFadeLevel = 0;
-  let customMusicFadeTimer = null;
-  let customMusicFadeToken = 0;
-  let customMusicTransitionToken = 0;
-  let customMusicTransitionTarget = null;
-  let customMusicSessionActive = false;
-  customMusicAudio.volume = 0;
-
-  function defaultCustomMusicSettings() {
-    return {
-      levels: { track: "01. Vitality.mp3", start: 0, end: 227.239 },
-      boss: { track: "03. Epitomize.mp3", start: 0, end: 260.624 },
-      volume: 0.75,
-    };
-  }
-
-  function loadCustomMusicSettings() {
-    const defaults = defaultCustomMusicSettings();
-    try {
-      const saved = JSON.parse(localStorage.getItem(CUSTOM_MUSIC_KEY) || "null");
-      if (!saved || typeof saved !== "object") return defaults;
-      for (const group of ["levels", "boss"]) {
-        const value = saved[group] || {};
-        const track = CUSTOM_TRACKS[value.track] ? value.track : defaults[group].track;
-        const duration = CUSTOM_TRACKS[track].duration;
-        const start = clamp(Number(value.start) || 0, 0, duration - 1);
-        const end = clamp(Number(value.end) || duration, start + 1, duration);
-        defaults[group] = { track, start, end };
-      }
-      defaults.volume = clamp(Number(saved.volume ?? defaults.volume), 0, 1);
-    } catch (_) {}
-    return defaults;
-  }
-
-  function saveCustomMusicSettings() {
-    try { localStorage.setItem(CUSTOM_MUSIC_KEY, JSON.stringify(customMusicSettings)); } catch (_) {}
-  }
-
-  function customMusicConfig(group) {
-    return customMusicSettings[group === "boss" ? "boss" : "levels"];
-  }
-
-  // Smooth sequential fades: fade the current song to silence, then start the
-  // next song at zero and raise it to the user's selected music volume.
-  const CUSTOM_MUSIC_FADE_OUT_SECONDS = 1.25;
-  const CUSTOM_MUSIC_FADE_IN_SECONDS = 1.8;
-  const CUSTOM_MUSIC_END_FADE_SECONDS = 2.2;
-
-  function applyCustomMusicVolume() {
-    const muteFactor = isMuted ? 0 : 1;
-    customMusicAudio.volume = clamp(
-      customMusicSettings.volume * customMusicFadeLevel * muteFactor,
-      0,
-      1
-    );
-  }
-
-  function cancelCustomMusicFade() {
-    customMusicFadeToken += 1;
-    if (customMusicFadeTimer !== null) {
-      clearInterval(customMusicFadeTimer);
-      customMusicFadeTimer = null;
-    }
-  }
-
-  function fadeCustomMusicTo(targetLevel, seconds, onComplete) {
-    cancelCustomMusicFade();
-    const token = customMusicFadeToken;
-    const from = customMusicFadeLevel;
-    const to = clamp(targetLevel, 0, 1);
-    const durationMs = Math.max(0, seconds * 1000);
-
-    if (durationMs === 0 || Math.abs(from - to) < 0.001) {
-      customMusicFadeLevel = to;
-      applyCustomMusicVolume();
-      if (onComplete) onComplete();
-      return;
-    }
-
-    const startedAt = performance.now();
-    customMusicFadeTimer = setInterval(() => {
-      if (token !== customMusicFadeToken) return;
-      const progress = clamp((performance.now() - startedAt) / durationMs, 0, 1);
-      // Smoothstep easing makes both the start and finish of the fade gentle.
-      const eased = progress * progress * (3 - 2 * progress);
-      customMusicFadeLevel = from + (to - from) * eased;
-      applyCustomMusicVolume();
-
-      if (progress >= 1) {
-        clearInterval(customMusicFadeTimer);
-        customMusicFadeTimer = null;
-        customMusicFadeLevel = to;
-        applyCustomMusicVolume();
-        if (onComplete) onComplete();
-      }
-    }, 24);
-  }
-
-  function stopCustomMusic() {
-    customMusicTransitionToken += 1;
-    customMusicTransitionTarget = null;
-    cancelCustomMusicFade();
-    customMusicAudio.pause();
-    try { customMusicAudio.currentTime = 0; } catch (_) {}
-    customMusicGroup = null;
-    customMusicPreview = false;
-    customMusicFadeLevel = 0;
-    applyCustomMusicVolume();
-  }
-
-  function startCustomMusicAtConfiguredPoint(group, preview, restart, requestToken) {
-    if (requestToken !== customMusicTransitionToken) return;
-    const config = customMusicConfig(group);
-    if (!config || !CUSTOM_TRACKS[config.track]) return;
-
-    const src = "audio/" + encodeURIComponent(config.track);
-    const previousSrc = customMusicAudio.getAttribute("src");
-    const sourceChanged = previousSrc !== src;
-    if (sourceChanged) {
-      customMusicAudio.src = src;
-      customMusicAudio.load();
-    }
-
-    const shouldSeek = restart || sourceChanged || customMusicGroup !== group || customMusicPreview !== preview;
-    customMusicGroup = group;
-    customMusicPreview = preview;
-    customMusicFadeLevel = 0;
-    applyCustomMusicVolume();
-
-    let playbackStarted = false;
-    const beginPlayback = () => {
-      if (playbackStarted || requestToken !== customMusicTransitionToken) return;
-      playbackStarted = true;
-      if (shouldSeek) {
-        try { customMusicAudio.currentTime = config.start; } catch (_) {}
-      }
-
-      customMusicAudio.ontimeupdate = () => {
-        const activeConfig = customMusicConfig(customMusicGroup);
-        if (activeConfig && customMusicAudio.currentTime >= activeConfig.end - 0.04) {
-          try { customMusicAudio.currentTime = activeConfig.start; } catch (_) {}
-        }
-      };
-
-      customMusicAudio.play().then(() => {
-        if (requestToken !== customMusicTransitionToken) return;
-        fadeCustomMusicTo(1, CUSTOM_MUSIC_FADE_IN_SECONDS, () => {
-          if (requestToken === customMusicTransitionToken) {
-            customMusicTransitionTarget = `${group}:${preview ? "preview" : "game"}`;
-          }
-        });
-      }).catch(() => {
-        if (musicStatus) {
-          musicStatus.textContent = "Tap Preview or start the game to allow browser audio playback.";
-        }
-      });
-    };
-
-    if (customMusicAudio.readyState >= 1) {
-      beginPlayback();
-    } else {
-      customMusicAudio.addEventListener("loadedmetadata", beginPlayback, { once: true });
-      // If metadata was already cached while the event listener was attached,
-      // the readyState check on the next task still lets playback begin.
-      setTimeout(() => {
-        if (requestToken === customMusicTransitionToken && customMusicAudio.readyState >= 1) {
-          beginPlayback();
-        }
-      }, 0);
-    }
-  }
-
-  function transitionCustomMusic(group, restart = false, preview = false) {
-    const config = customMusicConfig(group);
-    if (!config) return;
-    const targetKey = `${group}:${preview ? "preview" : "game"}`;
-    const wantedSrc = "audio/" + encodeURIComponent(config.track);
-    const sourceChanged = customMusicAudio.getAttribute("src") !== wantedSrc;
-
-    // The target stays reserved through fade-out, source loading, and fade-in.
-    // This prevents the 30 ms game music tick from restarting a transition.
-    if (customMusicTransitionTarget === targetKey) return;
-
-    if (
-      !sourceChanged && customMusicGroup === group &&
-      customMusicPreview === preview && !customMusicAudio.paused &&
-      !restart && customMusicFadeLevel >= 0.999
-    ) {
-      customMusicTransitionTarget = targetKey;
-      return;
-    }
-
-    const requestToken = ++customMusicTransitionToken;
-    customMusicTransitionTarget = targetKey;
-
-    const startNextTrack = () => {
-      if (requestToken !== customMusicTransitionToken) return;
-      customMusicAudio.pause();
-      startCustomMusicAtConfiguredPoint(group, preview, restart, requestToken);
-    };
-
-    const shouldFadeOldTrack = !customMusicAudio.paused && customMusicGroup !== null;
-    if (shouldFadeOldTrack) {
-      fadeCustomMusicTo(0, CUSTOM_MUSIC_FADE_OUT_SECONDS, startNextTrack);
-    } else {
-      // A paused track resumes from its current position, but always fades up.
-      startNextTrack();
-    }
-  }
-
-  function fadeOutAndStopCustomMusic(seconds = CUSTOM_MUSIC_END_FADE_SECONDS) {
-    if (customMusicTransitionTarget === "stop") return;
-    const requestToken = ++customMusicTransitionToken;
-    customMusicTransitionTarget = "stop";
-
-    if (customMusicAudio.paused && customMusicFadeLevel <= 0.001) {
-      customMusicGroup = null;
-      customMusicPreview = false;
-      customMusicFadeLevel = 0;
-      applyCustomMusicVolume();
-      return;
-    }
-
-    fadeCustomMusicTo(0, seconds, () => {
-      if (requestToken !== customMusicTransitionToken) return;
-      customMusicAudio.pause();
-      try { customMusicAudio.currentTime = 0; } catch (_) {}
-      customMusicGroup = null;
-      customMusicPreview = false;
-      customMusicFadeLevel = 0;
-      applyCustomMusicVolume();
-    });
-  }
-
-  function playCustomMusic(group, restart = false, preview = false) {
-    transitionCustomMusic(group, restart, preview);
-  }
-
-  function syncCustomMusicToGame() {
-    if (customMusicPreview) return;
-
-    const desiredGroup = state === State.BOSS ? "boss" :
-      (state === State.PLAY || state === State.DEAD || state === State.WON)
-        ? "levels" : null;
-
-    if (isPaused || isLocked || lockShown) {
-      cancelCustomMusicFade();
-      customMusicTransitionToken += 1;
-      customMusicTransitionTarget = null;
-      if (!customMusicAudio.paused) customMusicAudio.pause();
-      customMusicFadeLevel = 0;
-      applyCustomMusicVolume();
-      return;
-    }
-
-    if (!desiredGroup) {
-      if (customMusicGroup !== null || !customMusicAudio.paused || customMusicFadeLevel > 0.001) {
-        fadeOutAndStopCustomMusic();
-      }
-      return;
-    }
-
-    const config = customMusicConfig(desiredGroup);
-    const wantedSrc = "audio/" + encodeURIComponent(config.track);
-    if (
-      desiredGroup !== customMusicGroup ||
-      customMusicPreview ||
-      customMusicAudio.getAttribute("src") !== wantedSrc ||
-      customMusicAudio.paused
-    ) {
-      const restart = desiredGroup !== customMusicGroup ||
-        customMusicAudio.getAttribute("src") !== wantedSrc;
-      transitionCustomMusic(desiredGroup, restart, false);
-    }
-  }
-
-  function formatMusicTime(seconds) {
-    const value = Math.max(0, Math.floor(Number(seconds) || 0));
-    return `${Math.floor(value / 60)}:${String(value % 60).padStart(2, "0")}`;
-  }
-
-  function currentMusicTab() {
-    return musicBossTab.classList.contains("primary") ? "boss" : "levels";
-  }
-
-  function refreshMusicEditor() {
-    const group = currentMusicTab();
-    const config = customMusicConfig(group);
-    const duration = CUSTOM_TRACKS[config.track].duration;
-    musicTrackSelect.value = config.track;
-    musicStartInput.max = String(Math.floor(duration));
-    musicEndInput.max = String(Math.floor(duration));
-    musicStartInput.value = String(Math.floor(config.start));
-    musicEndInput.value = String(Math.max(Math.floor(config.start) + 1, Math.floor(config.end)));
-    musicVolumeInput.value = String(Math.round(customMusicSettings.volume * 100));
-    musicStartValue.textContent = formatMusicTime(musicStartInput.value);
-    musicEndValue.textContent = formatMusicTime(musicEndInput.value);
-    musicVolumeValue.textContent = `${musicVolumeInput.value}%`;
-    musicStatus.textContent = "";
-  }
-
-  function openMusicSettings() {
-    ensureAudio();
-    musicModalOpen = true;
-    customMusicPreview = false;
-    refreshMusicEditor();
-    musicOverlay.classList.add("active");
-    syncMenuChrome();
-  }
-
-  function closeMusicSettings() {
-    musicModalOpen = false;
-    musicOverlay.classList.remove("active");
-    customMusicPreview = false;
-    syncCustomMusicToGame();
-    syncMenuChrome();
-  }
-
-  function updateMusicEditorFromControls() {
-    const group = currentMusicTab();
-    const track = musicTrackSelect.value;
-    const duration = CUSTOM_TRACKS[track].duration;
-    let start = clamp(Number(musicStartInput.value), 0, duration - 1);
-    let end = clamp(Number(musicEndInput.value), start + 1, duration);
-    if (end <= start) end = Math.min(duration, start + 1);
-    customMusicSettings[group] = { track, start, end };
-    customMusicSettings.volume = clamp(Number(musicVolumeInput.value) / 100, 0, 1);
-    musicStartValue.textContent = formatMusicTime(start);
-    musicEndValue.textContent = formatMusicTime(end);
-    musicVolumeValue.textContent = `${Math.round(customMusicSettings.volume * 100)}%`;
-    saveCustomMusicSettings();
-    applyCustomMusicVolume();
-  }
-
-  musicOpenBtn.addEventListener("click", openMusicSettings);
-  musicCloseBtn.addEventListener("click", closeMusicSettings);
-  musicLevelTab.addEventListener("click", () => {
-    musicLevelTab.classList.add("primary");
-    musicBossTab.classList.remove("primary");
-    refreshMusicEditor();
-  });
-  musicBossTab.addEventListener("click", () => {
-    musicBossTab.classList.add("primary");
-    musicLevelTab.classList.remove("primary");
-    refreshMusicEditor();
-  });
-  musicTrackSelect.addEventListener("change", () => {
-    const group = currentMusicTab();
-    const track = musicTrackSelect.value;
-    const duration = CUSTOM_TRACKS[track].duration;
-    customMusicSettings[group] = { track, start: 0, end: duration };
-    refreshMusicEditor();
-    saveCustomMusicSettings();
-  });
-  [musicStartInput, musicEndInput, musicVolumeInput].forEach((input) => {
-    input.addEventListener("input", updateMusicEditorFromControls);
-    input.addEventListener("change", updateMusicEditorFromControls);
-  });
-  musicPreviewBtn.addEventListener("click", () => {
-    updateMusicEditorFromControls();
-    ensureAudio();
-    playCustomMusic(currentMusicTab(), true, true);
-    musicStatus.textContent = "Previewing the selected section on repeat.";
-  });
-  musicStopBtn.addEventListener("click", () => {
-    stopCustomMusic();
-    musicStatus.textContent = "Music stopped.";
-  });
 
   function playSfx(name) {
     if (isMuted || !audioCtx || !sfxBuffers[name]) return;
@@ -1137,6 +386,10 @@
     };
   }
 
+  function mShooter(x, y, dir, kind, period = 2.2, delay = 0.6) {
+    return { type: "shooter", dir, kind, x: x * TS + TS / 2, y: y * TS + TS / 2, period, cd: delay };
+  }
+
   function mPlat(x0, y0, x1, y1, tilesW = 3, speed = 85) {
     return {
       type: "plat",
@@ -1153,287 +406,6 @@
       speed,
       t: 0.0,
       dir: 1,
-    };
-  }
-
-  function pendulum(ax, ay, lenTiles = 4.2, maxAngleDeg = 42, speed = 1.8, phase = 0.0) {
-    const px = ax * TS + 16;
-    const py = ay * TS + 16;
-    const len = lenTiles * TS;
-    const maxA = (maxAngleDeg * Math.PI) / 180;
-    const ang = maxA * Math.sin(phase);
-    return {
-      type: "pendulum",
-      ax: px,
-      ay: py,
-      len,
-      maxA,
-      speed,
-      phase,
-      ang,
-      x: px + Math.sin(ang) * len,
-      y: py + Math.cos(ang) * len,
-      r: 18,
-    };
-  }
-
-  function geyser(x, y, maxHTiles = 3.5, period = 3.4, activeDur = 1.1, phase = 0.0) {
-    return {
-      type: "geyser",
-      x: x * TS,
-      y: (y + 1) * TS,
-      w: TS,
-      maxH: maxHTiles * TS,
-      period,
-      activeDur,
-      phase,
-      state: "idle",
-      curH: 0,
-      warn: 0,
-    };
-  }
-
-  function laser(x1, y1, x2, y2, period = 3.0, activeDur = 1.05, phase = 0.0) {
-    return {
-      type: "laser",
-      x1: x1 * TS + 16,
-      y1: y1 * TS + 16,
-      x2: x2 * TS + 16,
-      y2: y2 * TS + 16,
-      period,
-      activeDur,
-      phase,
-      state: "idle",
-      warn: 0,
-    };
-  }
-
-  function wisps(cx, cy, radiusTiles = 2.0, count = 3, speed = 1.8, phase = 0.0) {
-    return {
-      type: "wisps",
-      cx: cx * TS + 16,
-      cy: cy * TS + 16,
-      radius: radiusTiles * TS,
-      count,
-      speed,
-      phase,
-      ang: phase,
-    };
-  }
-
-  function crusher(x, y0, y1, wTiles = 2, period = 2.5, phase = 0.0) {
-    return {
-      type: "crusher",
-      x: x * TS,
-      y0: y0 * TS,
-      y1: y1 * TS,
-      y: y0 * TS,
-      dy: 0,
-      w: wTiles * TS,
-      h: TS,
-      period,
-      phase,
-      warn: 0,
-      slammed: false,
-    };
-  }
-
-  function updraft(x, y, hTiles = 8.0, wTiles = 2) {
-    return {
-      type: "updraft",
-      x: x * TS,
-      y: (y + 1) * TS,
-      w: wTiles * TS,
-      h: hTiles * TS,
-    };
-  }
-
-  // --------------------------------------------------------------------------
-  // 4 Main Campaign Levels (Easy -> Hardest) + Level 5 Boss Fight
-  // --------------------------------------------------------------------------
-  function makeMainLevel(i) {
-    const builders = [mainLvl1, mainLvl2, mainLvl3, mainLvl4];
-    return (builders[i] || mainLvl1)();
-  }
-
-  function mainLvl1() {
-    const g = blankGrid();
-    // Bottom tier (Left -> Right)
-    rectTile(g, "#", 0, 20, 12, 2);
-    rectTile(g, "~", 12, 21, 3, 1);
-    rectTile(g, "#", 15, 20, 12, 2);
-    rectTile(g, "~", 27, 21, 3, 1);
-    rectTile(g, "#", 30, 20, 10, 2);
-    rectTile(g, "=", 36, 19);
-    // Mid tier (Right -> Left)
-    rectTile(g, "#", 30, 14, 6, 1);
-    rectTile(g, "#", 23, 14, 5, 1);
-    rectTile(g, "#", 16, 14, 5, 1);
-    rectTile(g, "C", 18, 13);
-    rectTile(g, "#", 9, 14, 5, 1);
-    rectTile(g, "#", 2, 14, 5, 1);
-    // Top tier (Left -> Right)
-    rectTile(g, "#", 7, 7, 6, 1);
-    rectTile(g, "f", 15, 7, 2, 1);
-    rectTile(g, "f", 19, 7, 2, 1);
-    rectTile(g, "#", 33, 7, 6, 1);
-    rectTile(g, "E", 36, 6);
-    return {
-      name: "Twilight Courtyard",
-      sub: "Trial 1 (Easy): ascend the three tiers of the outer keep",
-      palette: 3,
-      grid: g,
-      start: { x: 2, y: 19 },
-      entities: [
-        pendulum(20.5, 14.5, 4.1, 42, 1.55, 0.0),
-        geyser(25, 13, 3.4, 3.8, 1.1, 0.2),
-        wisps(11, 11, 1.8, 2, 1.35, 0.0),
-        updraft(3, 13, 8.2, 2),
-        mPlat(23, 7, 29, 7, 3, 75),
-      ],
-      tips: ["Watch the swinging mace, flame vents & wind updrafts — light the Checkpoint brazier!"],
-    };
-  }
-
-  function mainLvl2() {
-    const g = blankGrid();
-    // Bottom tier
-    rectTile(g, "#", 0, 20, 8, 2);
-    rectTile(g, "~", 8, 21, 24, 1);
-    rectTile(g, "#", 9, 19, 5, 1);
-    rectTile(g, "#", 25, 19, 5, 1);
-    rectTile(g, "#", 32, 20, 8, 2);
-    rectTile(g, "=", 36, 19);
-    // Mid tier
-    rectTile(g, "#", 30, 14, 6, 1);
-    rectTile(g, "f", 26, 14, 2, 1);
-    rectTile(g, "#", 22, 14, 3, 1);
-    rectTile(g, "#", 15, 14, 5, 1);
-    rectTile(g, "C", 17, 13);
-    rectTile(g, "#", 9, 14, 4, 1);
-    rectTile(g, "#", 2, 14, 5, 1);
-    // Top tier
-    rectTile(g, "#", 7, 7, 6, 1);
-    rectTile(g, "#", 15, 7, 5, 1);
-    rectTile(g, "f", 22, 7, 2, 1);
-    rectTile(g, "#", 26, 7, 5, 1);
-    rectTile(g, "#", 33, 7, 6, 1);
-    rectTile(g, "E", 36, 6);
-    return {
-      name: "The Magma Foundry",
-      sub: "Trial 2 (Medium): cross the molten vents & arcane beams",
-      palette: 4,
-      grid: g,
-      start: { x: 2, y: 19 },
-      entities: [
-        geyser(11, 18, 3.5, 3.2, 1.1, 0.2),
-        mPlat(15, 18, 21, 18, 3, 85),
-        pendulum(18.5, 11.5, 4.2, 44, 2.0, 0.4),
-        geyser(27, 18, 3.5, 3.2, 1.1, 1.6),
-        wisps(23, 11, 2.0, 3, 1.75, 0.0),
-        laser(10.5, 8, 10.5, 13, 3.1, 1.05, 0.5),
-        updraft(3, 13, 8.4, 2),
-        geyser(17, 6, 3.2, 3.0, 1.05, 0.8),
-        pendulum(28, 1.2, 4.0, 42, 2.1, 1.1),
-      ],
-      tips: [],
-    };
-  }
-
-  function mainLvl3() {
-    const g = blankGrid();
-    // Bottom tier
-    rectTile(g, "#", 0, 20, 15, 2);
-    rectTile(g, "~", 15, 21, 17, 1);
-    rectTile(g, "#", 17, 19, 4, 1);
-    rectTile(g, "f", 23, 18, 2, 1);
-    rectTile(g, "#", 27, 19, 4, 1);
-    rectTile(g, "#", 32, 20, 8, 2);
-    rectTile(g, "=", 36, 19);
-    // Mid tier
-    rectTile(g, "#", 31, 13, 5, 1);
-    rectTile(g, "f", 26, 13, 3, 1);
-    rectTile(g, "#", 17, 13, 6, 1);
-    rectTile(g, "C", 19, 12);
-    rectTile(g, "#", 9, 13, 6, 1);
-    rectTile(g, "#", 2, 13, 4, 1);
-    // Top tier
-    rectTile(g, "#", 10, 7, 5, 1);
-    rectTile(g, "#", 29, 7, 4, 1);
-    rectTile(g, "#", 35, 7, 4, 1);
-    rectTile(g, "E", 37, 6);
-    return {
-      name: "The Astral Bastion",
-      sub: "Trial 3 (Hard): survive the rune crushers & laser lattice",
-      palette: 5,
-      grid: g,
-      start: { x: 2, y: 19 },
-      entities: [
-        crusher(7, 14, 19, 2, 2.6, 0.0),
-        crusher(11, 14, 19, 2, 2.6, 1.3),
-        laser(18.5, 13, 18.5, 18, 2.8, 1.05, 0.4),
-        wisps(28.5, 16, 2.0, 3, 2.15, 0.2),
-        pendulum(27, 7, 4.2, 46, 2.35, 0.0),
-        crusher(11, 8, 12, 2, 2.4, 0.5),
-        geyser(13, 12, 3.2, 2.8, 1.0, 1.4),
-        mPlat(6, 13, 6, 7, 3, 95),
-        mPlat(16, 7, 25, 7, 3, 105),
-        laser(19.5, 1, 19.5, 6.5, 2.6, 1.0, 0.0),
-        laser(23.5, 1, 23.5, 6.5, 2.6, 1.0, 1.3),
-        pendulum(30.5, 1.2, 4.0, 45, 2.45, 0.8),
-      ],
-      tips: [],
-    };
-  }
-
-  function mainLvl4() {
-    const g = blankGrid();
-    // Bottom tier
-    rectTile(g, "#", 0, 20, 8, 2);
-    rectTile(g, "~", 8, 21, 25, 1);
-    rectTile(g, "#", 9, 19, 4, 1);
-    rectTile(g, "f", 15, 18, 2, 1);
-    rectTile(g, "#", 19, 19, 5, 1);
-    rectTile(g, "f", 26, 18, 2, 1);
-    rectTile(g, "#", 30, 19, 3, 1);
-    rectTile(g, "#", 33, 20, 7, 2);
-    rectTile(g, "=", 36, 19);
-    // Mid tier
-    rectTile(g, "#", 31, 13, 5, 1);
-    rectTile(g, "#", 16, 13, 6, 1);
-    rectTile(g, "C", 19, 12);
-    rectTile(g, "f", 12, 13, 2, 1);
-    rectTile(g, "#", 7, 13, 4, 1);
-    rectTile(g, "#", 2, 13, 4, 1);
-    // Top tier
-    rectTile(g, "#", 6, 6, 5, 1);
-    rectTile(g, "f", 13, 6, 2, 1);
-    rectTile(g, "#", 17, 7, 5, 1);
-    rectTile(g, "f", 24, 6, 2, 1);
-    rectTile(g, "#", 28, 6, 5, 1);
-    rectTile(g, "#", 35, 6, 4, 1);
-    rectTile(g, "E", 37, 5);
-    return {
-      name: "The Abyssal Gauntlet",
-      sub: "Trial 4 (Hardest): the final crucible before the Sovereign",
-      palette: 6,
-      grid: g,
-      start: { x: 2, y: 19 },
-      entities: [
-        geyser(10, 18, 4.0, 2.6, 1.0, 0.0),
-        crusher(20, 13, 18, 2, 2.1, 0.4),
-        wisps(26.5, 15.5, 2.1, 4, 2.45, 0.0),
-        mPlat(23, 13, 28, 13, 3, 110),
-        laser(26.5, 7, 26.5, 12.5, 2.4, 1.0, 0.2),
-        pendulum(12.5, 7, 4.2, 48, 2.65, 0.0),
-        pendulum(8.5, 7, 4.2, 48, 2.65, Math.PI),
-        updraft(3, 12, 8.2, 2),
-        geyser(8, 5, 3.4, 2.5, 0.95, 0.8),
-        crusher(18, 1, 6, 2, 2.0, 0.9),
-        wisps(30, 3.5, 2.0, 4, -2.55, 0.0),
-        laser(24, 5, 32, 5, 2.8, 1.0, 0.0),
-      ],
-      tips: ["Hardest Trial! Conquer the Abyssal Gauntlet to face Lord Malakor!"],
     };
   }
 
@@ -1900,7 +872,7 @@
   // UI & Overlay Helpers
   // --------------------------------------------------------------------------
   function isAnyModalOpen() {
-    return lockShown || isPaused || playPassOpen || orderModalOpen || settingsModalOpen || musicModalOpen || controlsModalOpen || timerModalOpen || livesModalOpen || shiftModalOpen || tuningOverlay !== null;
+    return lockShown || isPaused || playPassOpen || orderModalOpen || settingsModalOpen || controlsModalOpen || tuningOverlay !== null;
   }
 
   function isDefaultOrder() {
@@ -1917,10 +889,6 @@
     return s.length > 28 ? `${arr.length} levels (${arr[0] + 1}→...→${arr[arr.length - 1] + 1})` : s;
   }
 
-  function formatLivesText(n) {
-    return n === 0 ? "Unlimited" : String(n);
-  }
-
   function syncMenuChrome() {
     const showMenu = state === State.TITLE && !isAnyModalOpen();
     mainMenu.classList.toggle("active", showMenu);
@@ -1929,10 +897,9 @@
     pauseBtn.classList.toggle("visible", inGame && !isLocked);
 
     menuOrderSummary.textContent = formatOrderShort(levelOrder);
-    menuLivesSummary.textContent = formatLivesText(maxLives);
     menuCloakSummary.textContent = CLOAK_THEMES[cloakIdx].name;
     menuClearsSummary.textContent = String(totalClears);
-    menuTimeSummary.textContent = timerDisabled ? "No Timer" : fmtTime(Math.ceil(Math.max(0.0, TIME_LIMIT - limitTime)));
+    menuTimeSummary.textContent = fmtTime(Math.ceil(Math.max(0.0, TIME_LIMIT - limitTime)));
 
     settingsOrderSub.textContent = formatOrderShort(levelOrder);
     settingsCloakSub.textContent = CLOAK_THEMES[cloakIdx].name;
@@ -1940,18 +907,14 @@
   }
 
   // --------------------------------------------------------------------------
-  // Level loading & Campaign / Extra Levels Flow
+  // Level loading & Custom Level Order
   // --------------------------------------------------------------------------
   function loadLevel(i, keepStats = false) {
     levelIdx = i;
-    if (i === -1) level = makeLevel(-1);
-    else if (runMode === "main") level = makeMainLevel(i);
-    else level = makeLevel(i);
+    level = makeLevel(i);
     if (!keepStats) {
       bannerT = 2.4;
       levelTime = 0.0;
-      checkpoint = null;
-      checkpointToastT = 0.0;
     }
     grid = level.grid;
     for (let y = 0; y < ROWS; y++) {
@@ -1965,6 +928,8 @@
     blocksDirty = true;
     crumbles.clear();
     ents = [];
+    fx = [];
+    underTile = ".";
     springAnim.clear();
     standingPlat = null;
 
@@ -1979,8 +944,7 @@
       ents.push({ ...e });
     }
 
-    const spawnCell = keepStats && checkpoint ? checkpoint : startCell;
-    pos = { x: spawnCell.x * TS + TS / 2.0, y: (spawnCell.y + 1) * TS };
+    pos = { x: startCell.x * TS + TS / 2.0, y: (startCell.y + 1) * TS };
     vel = { x: 0, y: 0 };
   }
 
@@ -1997,68 +961,35 @@
     syncMenuChrome();
   }
 
-  function resetRunState() {
-    stopCustomMusic();
-    customMusicLastGroup = null;
-    customMusicSessionActive = true;
-    if (!timerDisabled && !isLocked) {
-      limitTime = 0.0;
-      saveSessionTime();
-    }
+  function startRunFromOrder() {
     deaths = 0;
-    livesLeft = maxLives;
     totalTime = 0.0;
-    checkpoint = null;
-    checkpointToastT = 0.0;
+    orderPos = 0;
     rescued = false;
     boss = null;
-  }
-
-  function startMainRun() {
-    runMode = "main";
-    mainIdx = 0;
-    resetRunState();
-    loadLevel(0);
-    beginPlay();
-  }
-
-  function startRunFromOrder() {
-    runMode = "extra";
-    orderPos = 0;
-    resetRunState();
-    loadLevel(levelOrder[0]);
-    beginPlay();
-  }
-
-  function completeRun() {
-    state = State.END;
-    stateT = 0.0;
-    totalClears += 1;
-    localStorage.setItem(STORAGE_CLEARS_KEY, String(totalClears));
-    playSfx("win");
-    syncMenuChrome();
+    startScene(INTRO, () => {
+      loadLevel(levelOrder[0]);
+      beginPlay();
+      camSceneOn(); // opening is over -> camera on
+    });
   }
 
   function nextLevel() {
-    if (levelIdx === -1) {
-      openEditor();
-    } else if (runMode === "main") {
-      mainIdx += 1;
-      if (mainIdx === MAIN_LEVEL_COUNT - 1) startBoss(1);
-      else if (mainIdx >= MAIN_LEVEL_COUNT) completeRun();
-      else {
-        loadLevel(mainIdx);
-        beginPlay();
-      }
-    } else {
-      advanceOrder();
-    }
+    if (levelIdx === -1) openEditor();
+    else if (levelIdx === 9) startBoss(1);
+    else if (levelIdx === LEVEL_COUNT - 1) startBoss(2);
+    else advanceOrder();
   }
 
   function advanceOrder() {
     orderPos += 1;
     if (orderPos >= levelOrder.length) {
-      completeRun();
+      state = State.END;
+      stateT = 0.0;
+      totalClears += 1;
+      localStorage.setItem(STORAGE_CLEARS_KEY, String(totalClears));
+      playSfx("win");
+      syncMenuChrome();
     } else {
       loadLevel(levelOrder[orderPos]);
       beginPlay();
@@ -2066,14 +997,13 @@
   }
 
   // --------------------------------------------------------------------------
-  // Play Flow: Play -> Passcode (0000) -> 5 Main Levels | Extra Levels -> 20 Levels
+  // Play Flow: Play -> Passcode (0000) -> Level Order (saved) -> Start
   // --------------------------------------------------------------------------
-  function openPlayPassGate(target = "main") {
-    if (!timerDisabled && isLocked) {
+  function openPlayPassGate() {
+    if (isLocked) {
       showLock();
       return;
     }
-    playPassTarget = target;
     playPassOpen = true;
     keys.clear();
     playPassError.textContent = "";
@@ -2091,10 +1021,8 @@
 
   function submitPlayPasscode() {
     if (playPassInput.value.trim() === PLAY_PASSCODE) {
-      const target = playPassTarget;
       closePlayPassGate();
-      if (target === "extra") openOrderModal("play");
-      else startMainRun();
+      openOrderModal("play");
     } else {
       playPassError.textContent = "Incorrect passcode.";
       playPassInput.value = "";
@@ -2104,13 +1032,8 @@
 
   playBtn.addEventListener("click", () => {
     ensureAudio();
-    openPlayPassGate("main");
+    openPlayPassGate();
     playBtn.blur();
-  });
-  extraLevelsBtn.addEventListener("click", () => {
-    ensureAudio();
-    openPlayPassGate("extra");
-    extraLevelsBtn.blur();
   });
   playPassCancel.addEventListener("click", closePlayPassGate);
   playPassSubmit.addEventListener("click", submitPlayPasscode);
@@ -2265,8 +1188,7 @@
   settingsSoundBtn.addEventListener("click", () => {
     isMuted = !isMuted;
     localStorage.setItem(STORAGE_MUTE_KEY, isMuted ? "1" : "0");
-    if (masterGain) masterGain.gain.value = isMuted ? 0.0 : 0.65;
-    applyCustomMusicVolume();
+    if (masterGain) masterGain.gain.value = isMuted ? 0.0 : 0.5;
     syncMenuChrome();
   });
   settingsResetStats.addEventListener("click", () => {
@@ -2293,162 +1215,6 @@
     controlsOpenBtn.blur();
   });
   controlsCloseBtn.addEventListener("click", closeControls);
-
-  // --------------------------------------------------------------------------
-  // Timer Changer & Lives Selector (main menu)
-  // --------------------------------------------------------------------------
-  function refreshTimerModal() {
-    timerValue.textContent = timerDisabled ? "NO TIMER" : fmtTime(TIME_LIMIT);
-    timerOffBtn.classList.toggle("primary", timerDisabled);
-  }
-  function setTimeLimit(minutes) {
-    if (isLocked && !timerDisabled) {
-      timerMsg.textContent = "Game is locked. Unlock it first to change the timer.";
-      return;
-    }
-    timerDisabled = false;
-    localStorage.setItem(STORAGE_TIMER_OFF_KEY, "0");
-    const mins = clamp(Math.round(minutes), 1, 240);
-    TIME_LIMIT = mins * 60.0;
-    localStorage.setItem(STORAGE_TLIMIT_KEY, String(TIME_LIMIT));
-    // if the new limit is already used up, give a fresh session instead of instantly locking
-    if (limitTime >= TIME_LIMIT) {
-      limitTime = 0.0;
-      saveSessionTime();
-    }
-    timerMsg.textContent = "";
-    refreshTimerModal();
-    syncMenuChrome();
-  }
-  function disableTimer() {
-    if (isLocked) {
-      timerMsg.textContent = "Game is locked. Unlock it first to turn off the timer.";
-      return;
-    }
-    timerDisabled = true;
-    localStorage.setItem(STORAGE_TIMER_OFF_KEY, "1");
-    limitTime = 0.0;
-    saveSessionTime();
-    timerMsg.textContent = "";
-    refreshTimerModal();
-    syncMenuChrome();
-  }
-  function openTimerModal() {
-    timerModalOpen = true;
-    timerMsg.textContent = "";
-    refreshTimerModal();
-    timerOverlay.classList.add("active");
-    syncMenuChrome();
-  }
-  function closeTimerModal() {
-    timerModalOpen = false;
-    timerOverlay.classList.remove("active");
-    syncMenuChrome();
-  }
-  timerOpenBtn.addEventListener("click", () => {
-    ensureAudio();
-    openTimerModal();
-    timerOpenBtn.blur();
-  });
-  document.getElementById("timer-done").addEventListener("click", closeTimerModal);
-  document.getElementById("timer-minus").addEventListener("click", () => setTimeLimit(TIME_LIMIT / 60 - 1));
-  document.getElementById("timer-plus").addEventListener("click", () => setTimeLimit(TIME_LIMIT / 60 + 1));
-  timerOffBtn.addEventListener("click", disableTimer);
-  document.querySelectorAll(".timer-preset").forEach((b) => {
-    b.addEventListener("click", () => setTimeLimit(Number(b.dataset.min)));
-  });
-
-  function refreshLivesModal() {
-    livesValue.textContent = maxLives === 0 ? "UNLIMITED" : String(maxLives);
-  }
-  function setMaxLives(n) {
-    maxLives = clamp(Math.round(n), 0, 99);
-    localStorage.setItem(STORAGE_LIVES_KEY, String(maxLives));
-    refreshLivesModal();
-    syncMenuChrome();
-  }
-  function openLivesModal() {
-    livesModalOpen = true;
-    refreshLivesModal();
-    livesOverlay.classList.add("active");
-    syncMenuChrome();
-  }
-  function closeLivesModal() {
-    livesModalOpen = false;
-    livesOverlay.classList.remove("active");
-    syncMenuChrome();
-  }
-  livesOpenBtn.addEventListener("click", () => {
-    ensureAudio();
-    openLivesModal();
-    livesOpenBtn.blur();
-  });
-  livesDoneBtn.addEventListener("click", closeLivesModal);
-  livesMinusBtn.addEventListener("click", () => setMaxLives(maxLives <= 1 ? 1 : maxLives - 1));
-  livesPlusBtn.addEventListener("click", () => setMaxLives(maxLives === 0 ? 1 : maxLives + 1));
-  document.querySelectorAll(".lives-preset").forEach((b) => {
-    b.addEventListener("click", () => setMaxLives(Number(b.dataset.lives)));
-  });
-
-  // --------------------------------------------------------------------------
-  // Level Shifter (press N while playing): jump back / forward in level order
-  // --------------------------------------------------------------------------
-  function refreshShiftModal() {
-    if (runMode === "main") {
-      shiftCurrent.textContent = shiftPos === MAIN_LEVEL_COUNT - 1
-        ? `Level 5: Boss Fight (5 of 5)`
-        : `Main Level ${shiftPos + 1} (of 5)`;
-    } else {
-      const lv = levelOrder[shiftPos];
-      shiftCurrent.textContent = `Extra Level ${lv + 1}  (${shiftPos + 1} of ${levelOrder.length})`;
-    }
-  }
-  function openShiftModal() {
-    if (isLocked || levelIdx === -1) return;
-    shiftPos = runMode === "main"
-      ? clamp(mainIdx, 0, MAIN_LEVEL_COUNT - 1)
-      : clamp(orderPos, 0, levelOrder.length - 1);
-    shiftModalOpen = true;
-    keys.clear();
-    refreshShiftModal();
-    shiftOverlay.classList.add("active");
-    syncMenuChrome();
-  }
-  function closeShiftModal() {
-    shiftModalOpen = false;
-    shiftOverlay.classList.remove("active");
-    keys.clear();
-    syncMenuChrome();
-  }
-  function shiftBy(d) {
-    const maxIdx = runMode === "main" ? MAIN_LEVEL_COUNT - 1 : levelOrder.length - 1;
-    shiftPos = clamp(shiftPos + d, 0, maxIdx);
-    refreshShiftModal();
-  }
-  function shiftGo() {
-    const target = shiftPos;
-    closeShiftModal();
-    if (runMode === "main") {
-      mainIdx = target;
-      boss = null;
-      if (mainIdx === MAIN_LEVEL_COUNT - 1) {
-        startBoss(1);
-      } else {
-        loadLevel(mainIdx);
-        beginPlay();
-      }
-      return;
-    }
-    if (target === orderPos && state === State.PLAY) return;
-    orderPos = target;
-    boss = null;
-    loadLevel(levelOrder[orderPos]);
-    beginPlay();
-  }
-  document.getElementById("shift-back").addEventListener("click", () => shiftBy(-1));
-  document.getElementById("shift-fwd").addEventListener("click", () => shiftBy(1));
-  document.getElementById("shift-go").addEventListener("click", shiftGo);
-  document.getElementById("shift-close").addEventListener("click", closeShiftModal);
 
   menuCamBtn.addEventListener("click", () => {
     ensureAudio();
@@ -2521,7 +1287,7 @@
   });
 
   // --------------------------------------------------------------------------
-  // Emergency Pause (Pauses gameplay AND session timer)
+  // Emergency Pause (Pauses gameplay AND 10-minute session timer)
   // --------------------------------------------------------------------------
   function togglePause() {
     if (isLocked || (state !== State.PLAY && state !== State.DEAD && state !== State.WON && state !== State.BOSS)) return;
@@ -2529,16 +1295,6 @@
     saveSessionTime();
     keys.clear();
     pauseOverlay.classList.toggle("active", isPaused);
-    if (isPaused) {
-      cancelCustomMusicFade();
-      customMusicTransitionToken += 1;
-      customMusicTransitionTarget = null;
-      customMusicAudio.pause();
-      customMusicFadeLevel = 0;
-      applyCustomMusicVolume();
-    } else {
-      syncCustomMusicToGame();
-    }
     syncMenuChrome();
   }
 
@@ -2551,7 +1307,7 @@
     isPaused = false;
     pauseOverlay.classList.remove("active");
     if (state === State.BOSS) {
-      startBoss();
+      startBoss(boss.num);
     } else {
       loadLevel(levelIdx, true);
       beginPlay();
@@ -2565,10 +1321,9 @@
   });
 
   // --------------------------------------------------------------------------
-  // Session Limit Lock & Passcode Unlock
+  // 10-Minute Lock & Passcode Unlock (1000)
   // --------------------------------------------------------------------------
   function lockGame() {
-    if (timerDisabled) return;
     isLocked = true;
     isPaused = false;
     limitTime = TIME_LIMIT;
@@ -2578,9 +1333,6 @@
     if (orderModalOpen) closeOrderModal();
     if (settingsModalOpen) closeSettings();
     if (controlsModalOpen) closeControls();
-    if (timerModalOpen) closeTimerModal();
-    if (livesModalOpen) closeLivesModal();
-    if (shiftModalOpen) closeShiftModal();
     closeTuning();
     localStorage.setItem(STORAGE_TIME_KEY, String(limitTime));
     localStorage.setItem(STORAGE_LOCK_KEY, "1");
@@ -2637,7 +1389,7 @@
   });
 
   // --------------------------------------------------------------------------
-  // Hand Cam (Low-Latency Browser MediaPipe Hands + Resilient Motion Fallback)
+  // Hand Cam (Browser MediaPipe Hands + Resilient Local Motion Fallback)
   // --------------------------------------------------------------------------
   const FINGER_JOINTS = [[8, 6, 5], [12, 10, 9], [16, 14, 13], [20, 18, 17]];
   const HAND_CONNECTIONS = [
@@ -2654,7 +1406,7 @@
   }
 
   function isOpenPalm(lms) {
-    const aspect = camSendCanvas.height > 0 ? camSendCanvas.width / camSendCanvas.height : 1.0;
+    const aspect = camProcCanvas.height > 0 ? camProcCanvas.width / camProcCanvas.height : 1.0;
     const wrist = lms[0];
     if (lmDist(wrist, lms[9], aspect) < 0.04) return false;
     let extended = 0;
@@ -2662,7 +1414,7 @@
       const dTip = lmDist(wrist, lms[tipIdx], aspect);
       const dPip = lmDist(wrist, lms[pipIdx], aspect);
       const dMcp = lmDist(wrist, lms[mcpIdx], aspect);
-      if (dTip > dPip * 0.98 && dTip > dMcp * 1.03) {
+      if (dTip > dPip * 1.03 && dTip > dMcp * 1.12) {
         extended += 1;
       }
     }
@@ -2739,46 +1491,18 @@
 
   function processLandmarks(lms) {
     if (lms) {
-      const lostFor = gAge;
       gLastLms = lms;
       gAge = 0.0;
       const rawX = 1.0 - (lms[9].x + lms[0].x) * 0.5;
-      // Hand came back after a gap: snap to it instead of sliding in from the stale position.
-      if (lostFor > 0.25) {
-        gSmoothedX = null;
-        gVx = 0.0;
-      }
-      const prevX = gSmoothedX;
       gSmoothedX = gSmoothedX === null ? rawX : GESTURE_ALPHA * rawX + (1.0 - GESTURE_ALPHA) * gSmoothedX;
       gX = clamp(gSmoothedX, 0.0, 1.0);
-      const nowMs = performance.now();
-      if (prevX !== null && gLastResultAt > 0) {
-        const dtS = clamp((nowMs - gLastResultAt) / 1000.0, 0.012, 0.1);
-        gVx = 0.6 * gVx + 0.4 * ((gSmoothedX - prevX) / dtS);
-      }
-      gLastResultAt = nowMs;
       gHand = true;
-      // Open palm switches on instantly; it only switches off after a couple of closed frames.
-      if (isOpenPalm(lms)) {
-        gPalmMiss = 0;
-        gPalm = true;
-      } else {
-        gPalmMiss += 1;
-        if (gPalmMiss >= PALM_RELEASE_FRAMES) gPalm = false;
-      }
-      if (gPalm && !gPrevPalm && gJumpCooldown <= 0.0 && !isPaused && !isAnyModalOpen() && gEnabled && gCamActive) {
-        if (state === State.PLAY || state === State.DEAD || state === State.BOSS) {
-          pressJump(0.18);
-          gJumpCooldown = 0.10;
-        }
-      }
-      gPrevPalm = gPalm;
+      gPalm = isOpenPalm(lms);
     } else {
       gLastLms = null;
       if (gAge > GESTURE_HOLD_GRACE) {
         gHand = false;
         gPalm = false;
-        gPrevPalm = false;
       }
     }
   }
@@ -2786,7 +1510,6 @@
   function fallbackDetectHand() {
     const w = camProcCanvas.width;
     const h = camProcCanvas.height;
-    camProcCtx.drawImage(camVideo, 0, 0, w, h);
     const img = camProcCtx.getImageData(0, 0, w, h).data;
     const step = 4;
     const cols = Math.floor(w / step);
@@ -2813,30 +1536,21 @@
     }
     gPrevGrayFrame = gray;
 
-    if (count >= 12) {
+    if (count >= 14) {
       const mx = sumX / count;
       const my = sumY / count;
       gSmoothedX = gSmoothedX === null ? mx : GESTURE_ALPHA * mx + (1.0 - GESTURE_ALPHA) * gSmoothedX;
       gX = clamp(gSmoothedX, 0.0, 1.0);
-      gVx = 0.0;
-      gFallbackY = lerp(gFallbackY, my, 0.45);
+      gFallbackY = lerp(gFallbackY, my, 0.4);
       gHand = true;
       gAge = 0.0;
       gPalm = gFallbackY < 0.38;
-      if (gPalm && !gPrevPalm && gJumpCooldown <= 0.0 && !isPaused && !isAnyModalOpen() && gEnabled && gCamActive) {
-        if (state === State.PLAY || state === State.DEAD || state === State.BOSS) {
-          pressJump(0.18);
-          gJumpCooldown = 0.10;
-        }
-      }
-      gPrevPalm = gPalm;
     } else if (gAge > GESTURE_HOLD_GRACE) {
       gPalm = false;
-      gPrevPalm = false;
     }
   }
 
-  async function initLandmarker(forceCpu = false) {
+  async function initLandmarker(forceCpu = true) {
     if (!visionModule) {
       visionModule = await import("https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/vision_bundle.mjs");
     }
@@ -2856,9 +1570,9 @@
     const baseOpts = {
       runningMode: "VIDEO",
       numHands: 1,
-      minHandDetectionConfidence: 0.30,
-      minHandPresenceConfidence: 0.30,
-      minTrackingConfidence: 0.30,
+      minHandDetectionConfidence: 0.42,
+      minHandPresenceConfidence: 0.42,
+      minTrackingConfidence: 0.42,
     };
 
     if (!forceCpu && !gForceCpu) {
@@ -2884,37 +1598,21 @@
   const MODEL_URL =
     "https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task";
   const HAND_WORKER_SRC = `
-    let vision = null;
-    let fileset = null;
     let landmarker = null;
-    let usingGpu = false;
-    let initArgs = null;
-
-    async function buildLandmarker(delegate) {
-      return await vision.HandLandmarker.createFromOptions(fileset, {
-        baseOptions: { modelAssetPath: initArgs.model, delegate },
-        runningMode: "VIDEO",
-        numHands: 1,
-        minHandDetectionConfidence: 0.30,
-        minHandPresenceConfidence: 0.30,
-        minTrackingConfidence: 0.30,
-      });
-    }
-
     onmessage = async (e) => {
       const m = e.data;
       if (m.type === "init") {
-        initArgs = m;
         try {
-          vision = await import(m.base + "/vision_bundle.mjs");
-          fileset = await vision.FilesetResolver.forVisionTasks(m.base + "/wasm");
-          try {
-            landmarker = await buildLandmarker("GPU");
-            usingGpu = true;
-          } catch (_) {
-            landmarker = await buildLandmarker("CPU");
-            usingGpu = false;
-          }
+          const vision = await import(m.base + "/vision_bundle.mjs");
+          const fileset = await vision.FilesetResolver.forVisionTasks(m.base + "/wasm");
+          landmarker = await vision.HandLandmarker.createFromOptions(fileset, {
+            baseOptions: { modelAssetPath: m.model, delegate: "CPU" },
+            runningMode: "VIDEO",
+            numHands: 1,
+            minHandDetectionConfidence: 0.42,
+            minHandPresenceConfidence: 0.42,
+            minTrackingConfidence: 0.42,
+          });
           postMessage({ type: "ready" });
         } catch (err) {
           postMessage({ type: "fail", error: String(err) });
@@ -2926,20 +1624,7 @@
       try {
         hand = landmarker.detectForVideo(m.frame, m.ts).landmarks[0] || null;
       } catch (_) {
-        if (usingGpu) {
-          try {
-            landmarker.close();
-          } catch (_) {}
-          try {
-            landmarker = await buildLandmarker("CPU");
-            usingGpu = false;
-            hand = landmarker.detectForVideo(m.frame, m.ts).landmarks[0] || null;
-          } catch (_) {
-            ok = false;
-          }
-        } else {
-          ok = false;
-        }
+        ok = false;
       }
       m.frame.close();
       postMessage({ type: "result", hand, ok });
@@ -2992,7 +1677,6 @@
         worker.onerror = useMotionMode;
         worker.onmessage = (ev) => {
           workerBusy = false;
-          gLatencyMs = lerp(gLatencyMs, performance.now() - gSendAt, 0.2);
           workerErrors = ev.data.ok ? 0 : workerErrors + 1;
           if (workerErrors >= 3) useMotionMode();
           else if (ev.data.ok && gEnabled) processLandmarks(ev.data.hand);
@@ -3003,18 +1687,10 @@
     });
   }
 
-  function sendFrameToWorker(ts, targetW, targetH) {
+  function sendFrameToWorker(ts) {
     const worker = handWorker;
     workerBusy = true;
-    gSendAt = performance.now();
-    let bitmapPromise;
-    try {
-      bitmapPromise = createImageBitmap(camVideo, { resizeWidth: targetW, resizeHeight: targetH, resizeQuality: "low" });
-    } catch (_) {
-      camSendCtx.drawImage(camVideo, 0, 0, targetW, targetH);
-      bitmapPromise = createImageBitmap(camSendCanvas);
-    }
-    bitmapPromise
+    createImageBitmap(camProcCanvas)
       .then((frame) => {
         if (worker === handWorker) worker.postMessage({ type: "frame", frame, ts }, [frame]);
         else frame.close();
@@ -3031,7 +1707,7 @@
     }
     try {
       camStream = await navigator.mediaDevices.getUserMedia({
-        video: { width: { ideal: 320 }, height: { ideal: 240 }, frameRate: { ideal: 60 }, facingMode: "user" },
+        video: { width: { ideal: 320 }, height: { ideal: 240 }, frameRate: { ideal: 30 }, facingMode: "user" },
         audio: false,
       });
     } catch (_) {
@@ -3050,7 +1726,6 @@
     camVideo.srcObject = camStream;
     await camVideo.play();
     gLastVideoTime = -1;
-    gLastPreviewVideoTime = -1;
     gLastDetectVideoTime = -1;
     gLastFrameAdvanceAt = performance.now();
   }
@@ -3088,26 +1763,19 @@
     }
   }
 
-  const hasVideoFrameCallback = typeof HTMLVideoElement !== "undefined" && "requestVideoFrameCallback" in HTMLVideoElement.prototype;
-
   function scheduleCamPump() {
     if (gPumpRafId) cancelAnimationFrame(gPumpRafId);
     gPumpRafId = requestAnimationFrame(pumpCamFrame);
-    if (hasVideoFrameCallback && !gVfcId && gCamActive && gEnabled) {
-      gVfcId = camVideo.requestVideoFrameCallback(onVideoFrameReady);
-    }
   }
 
-  function onVideoFrameReady() {
-    gVfcId = 0;
-    if (!gCamActive || !gEnabled) return;
-    processCamStep(performance.now());
-    if (hasVideoFrameCallback && gCamActive && gEnabled) {
-      gVfcId = camVideo.requestVideoFrameCallback(onVideoFrameReady);
-    }
-  }
+  function pumpCamFrame() {
+    gPumpRafId = 0;
+    if (!gCamActive) return;
+    scheduleCamPump();
 
-  function processCamStep(now) {
+    if (!gEnabled) return;
+
+    const now = performance.now();
     if (camVideo.paused && camStream && camStream.active) {
       camVideo.play().catch(() => {});
     }
@@ -3122,40 +1790,34 @@
         return;
       }
 
-      // Draw preview immediately whenever a new camera frame arrives (no stutter when worker is busy)
-      if (camVideo.currentTime !== gLastPreviewVideoTime) {
-        gLastPreviewVideoTime = camVideo.currentTime;
-        drawCamPreview(gLastLms);
-      }
-
       const isNewFrame = camVideo.currentTime !== gLastDetectVideoTime;
-      // Zero artificial interval when running on the background worker or fast motion fallback
-      const interval = handWorker || gFallbackMode ? 0 : 28;
+      // 20 checks a second with the worker; fewer if detection has to share the game thread
+      const interval = handWorker || gFallbackMode ? 50 : 100;
       if (isNewFrame && !workerBusy && now - gLastDetectAt >= interval) {
         gLastDetectAt = now;
         gLastDetectVideoTime = camVideo.currentTime;
 
-        const targetW = 192;
-        const targetH = Math.max(108, Math.round((targetW * camVideo.videoHeight) / camVideo.videoWidth));
+        const targetW = 256;
+        const targetH = Math.max(144, Math.round((targetW * camVideo.videoHeight) / camVideo.videoWidth));
         if (camProcCanvas.width !== targetW || camProcCanvas.height !== targetH) {
           camProcCanvas.width = targetW;
           camProcCanvas.height = targetH;
-          camSendCanvas.width = targetW;
-          camSendCanvas.height = targetH;
           gPrevGrayFrame = null;
         }
+        camProcCtx.drawImage(camVideo, 0, 0, targetW, targetH);
+
+        drawCamPreview(gLastLms);
 
         if (gFallbackMode) {
           fallbackDetectHand();
         } else if (handWorker) {
           gLastDetectTs = Math.max(gLastDetectTs + 1, Math.round(now));
-          sendFrameToWorker(gLastDetectTs, targetW, targetH);
+          sendFrameToWorker(gLastDetectTs);
         } else if (handLandmarker && !gRecreatingLandmarker) {
-          camSendCtx.drawImage(camVideo, 0, 0, targetW, targetH);
           const detectTs = Math.max(gLastDetectTs + 1, Math.round(now));
           gLastDetectTs = detectTs;
           try {
-            const res = handLandmarker.detectForVideo(camSendCanvas, detectTs);
+            const res = handLandmarker.detectForVideo(camProcCanvas, detectTs);
             gDetectErrors = 0;
             const lms = res && res.landmarks && res.landmarks[0];
             processLandmarks(lms || null);
@@ -3168,14 +1830,6 @@
         }
       }
     }
-  }
-
-  function pumpCamFrame() {
-    gPumpRafId = 0;
-    if (!gCamActive) return;
-    scheduleCamPump();
-    if (!gEnabled) return;
-    processCamStep(performance.now());
   }
 
   async function startHandCam() {
@@ -3203,7 +1857,6 @@
       gDetectErrors = 0;
       gLastDetectAt = 0;
       gLastVideoTime = camVideo.currentTime;
-      gLastPreviewVideoTime = -1;
       gLastDetectVideoTime = -1;
       gLastFrameAdvanceAt = performance.now();
       camPreview.classList.add("active");
@@ -3227,16 +1880,11 @@
     if (gEnabled) {
       gLastFrameAdvanceAt = performance.now();
       gLastVideoTime = camVideo.currentTime;
-      gLastPreviewVideoTime = -1;
       gLastDetectVideoTime = -1;
       camPreview.classList.add("active");
       camBtn.textContent = gFallbackMode ? "Hand Cam: Motion (G)" : "Hand Cam: ON (G)";
       scheduleCamPump();
     } else {
-      if (gVfcId && camVideo.cancelVideoFrameCallback) {
-        camVideo.cancelVideoFrameCallback(gVfcId);
-        gVfcId = 0;
-      }
       camPreview.classList.remove("active");
       camBtn.textContent = "Hand Cam: OFF (G)";
       gHand = false;
@@ -3254,6 +1902,16 @@
   camPreview.addEventListener("click", () => {
     if (gHand) gCenter = gX;
   });
+
+  // Hand-cam switches itself off for the opening and ending animations and
+  // switches itself back on when the opening animation has finished.
+  function camSceneOff() {
+    if (gEnabled) toggleHandCam();
+  }
+  function camSceneOn() {
+    if (!gCamActive) startHandCam();
+    else if (!gEnabled) toggleHandCam();
+  }
 
   function pollGesture(dt) {
     gJumpCooldown = Math.max(0.0, gJumpCooldown - dt);
@@ -3273,47 +1931,599 @@
     if (!gHand) return;
     if (gPalm && !gPrevPalm && gJumpCooldown <= 0.0 && (state === State.PLAY || state === State.DEAD || state === State.BOSS)) {
       pressJump(0.18);
-      gJumpCooldown = 0.10;
+      gJumpCooldown = 0.16;
     }
     gPrevPalm = gPalm;
   }
 
   // --------------------------------------------------------------------------
-  // Level 5 Boss Fight: Lord Malakor, The Infernal Sovereign
+  // Story: opening, two devil boss fights, ending
   // --------------------------------------------------------------------------
   const FLOOR_Y = 20 * TS;
   const BOSS_X = 1090;
+  const BROTHER_THEME = CLOAK_THEMES.length > 1 ? 1 : 0;
   let boss = null;
   let scene = null;
   let rescued = false;
 
-  document.querySelector(".menu-logo p").textContent = "5 Epic Trials & The Infernal Sovereign";
+  document.querySelector(".menu-logo p").textContent = "Rescue your brother from the Devil";
 
-  function poly(pts, fill) {
+  function brotherTheme() {
+    return CLOAK_THEMES[cloakIdx === BROTHER_THEME ? 2 : BROTHER_THEME];
+  }
+
+  function hero(x, y, size, face, walking, theme) {
+    drawHero({ x, y }, { x: size, y: size }, face, clock * 11.0, walking, false, 0, theme);
+  }
+
+  // ---- Effects shared by the Devil, fire turrets and rock droppers -----------
+  let fx = [];
+  function addFx(p) {
+    if (fx.length < 500) fx.push(p);
+  }
+  function updateFx(dt) {
+    for (let i = fx.length - 1; i >= 0; i--) {
+      const p = fx[i];
+      p.l -= dt;
+      if (p.l <= 0) {
+        fx.splice(i, 1);
+        continue;
+      }
+      p.vy += (p.g || 0) * dt;
+      p.vx *= Math.max(0, 1 - (p.drag || 0) * dt);
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+    }
+  }
+  function drawFx() {
+    if (!fx.length) return;
+    ctx.save();
+    for (const p of fx) {
+      if (p.kind !== "smoke") continue;
+      const k = clamp(p.l / p.m, 0, 1);
+      ctx.globalAlpha = 0.3 * k;
+      ctx.fillStyle = p.col;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, p.r * (1 + (1 - k) * 1.6), 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.globalCompositeOperation = "lighter";
+    for (const p of fx) {
+      if (p.kind === "smoke") continue;
+      const k = clamp(p.l / p.m, 0, 1);
+      ctx.globalAlpha = k;
+      ctx.fillStyle = p.col;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, p.r * (0.4 + 0.6 * k), 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+  function fxBurst(x, y, n, cols, spd, life, size, grav) {
+    for (let i = 0; i < n; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const sp = randRange(0.3, 1.0) * spd;
+      const l = life * randRange(0.6, 1.0);
+      addFx({ kind: "glow", x, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, g: grav, drag: 1.5, l, m: l,
+        r: size * randRange(0.6, 1.2), col: cols[(Math.random() * cols.length) | 0] });
+    }
+  }
+  function emitShotFx(s, vx, vy, dt) {
+    const back = vx > 0 ? -1 : 1;
+    const k = s.r / 14;
+    s.fxT = (s.fxT || 0) - dt;
+    let guard = 0;
+    while (s.fxT <= 0 && guard++ < 4) {
+      s.fxT += s.fire ? 0.02 : 0.035;
+      if (s.fire) {
+        addFx({ kind: "glow", x: s.x + back * s.r * randRange(0.8, 2.2), y: s.y + randRange(-0.6, 0.6) * s.r,
+          vx: back * randRange(20, 80), vy: randRange(-70, -10), g: -80, drag: 2, l: 0.55, m: 0.55,
+          r: randRange(2, 5) * k, col: Math.random() < 0.5 ? "#ff7a1a" : "#ffd24a" });
+        if (Math.random() < 0.3) {
+          addFx({ kind: "smoke", x: s.x + back * s.r * 1.5, y: s.y, vx: back * 20, vy: -30, g: -20, drag: 1,
+            l: 0.7, m: 0.7, r: randRange(4, 7) * k, col: "rgb(70,45,52)" });
+        }
+      } else {
+        addFx({ kind: "smoke", x: s.x + back * s.r * 0.6, y: s.y + randRange(-0.5, 0.5) * s.r,
+          vx: back * randRange(10, 40), vy: randRange(-25, 10), g: 0, drag: 1.2, l: 0.6, m: 0.6,
+          r: randRange(3, 6) * k, col: "rgb(125,112,140)" });
+        if (Math.random() < 0.25) {
+          addFx({ kind: "glow", x: s.x, y: s.y + s.r * 0.5, vx: back * randRange(10, 60), vy: randRange(10, 60),
+            g: 700, drag: 0.5, l: 0.45, m: 0.45, r: randRange(1.5, 3), col: "#ff8a2a" });
+        }
+      }
+    }
+  }
+  function shotImpact(s) {
+    if (s.fire) fxBurst(s.x, s.y, 18, ["#ff7a1a", "#ffd24a", "#ff3b20"], 260, 0.6, 3.5, 300);
+    else fxBurst(s.x, s.y, 14, ["#b8aec8", "#8b8296", "#ff8a2a"], 240, 0.7, 3, 800);
+    for (let i = 0; i < 4; i++) {
+      addFx({ kind: "smoke", x: s.x + randRange(-6, 6), y: s.y + randRange(-6, 6), vx: randRange(-40, 40), vy: randRange(-60, -10),
+        g: -10, drag: 1, l: 0.8, m: 0.8, r: randRange(5, 9), col: s.fire ? "rgb(80,50,50)" : "rgb(130,118,145)" });
+    }
+  }
+
+  function drawFireball(r, tailAng, seed) {
+    ctx.save();
+    ctx.rotate(tailAng);
+    const t = clock * 26 + seed;
+    ctx.globalCompositeOperation = "lighter";
+    let g = ctx.createRadialGradient(0, 0, r * 0.3, 0, 0, r * 3.2);
+    g.addColorStop(0, "rgba(255,170,60,0.55)");
+    g.addColorStop(1, "rgba(255,60,0,0)");
+    ctx.fillStyle = g;
     ctx.beginPath();
-    for (const p of pts) ctx.lineTo(p[0], p[1]);
+    ctx.arc(0, 0, r * 3.2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.globalCompositeOperation = "source-over";
+    const layers = [["#c8200f", 3.6, 1.05], ["#ff6a1a", 2.8, 0.88], ["#ffc23a", 1.9, 0.62]];
+    layers.forEach(([col, len, wid], k) => {
+      const L = r * len + Math.sin(t + k * 1.7) * r * 0.35;
+      const w = r * wid;
+      const tip = Math.sin(t * 0.8 + k * 2.3) * r * 0.5;
+      ctx.fillStyle = col;
+      ctx.beginPath();
+      ctx.moveTo(0, -w);
+      ctx.bezierCurveTo(L * 0.35, -w * 1.15, L * 0.7, -w * 0.45 + tip * 0.3, L, tip);
+      ctx.bezierCurveTo(L * 0.7, w * 0.45 + tip * 0.3, L * 0.35, w * 1.15, 0, w);
+      ctx.closePath();
+      ctx.fill();
+    });
+    g = ctx.createRadialGradient(-r * 0.2, -r * 0.2, 0, 0, 0, r * 1.05);
+    g.addColorStop(0, "#fffbe0");
+    g.addColorStop(0.45, "#ffd34a");
+    g.addColorStop(1, "#ff6a1a");
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(0, 0, r, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  function drawRock(r, spin, seed) {
+    ctx.save();
+    ctx.globalCompositeOperation = "lighter";
+    const hg = ctx.createRadialGradient(0, 0, r * 0.6, 0, 0, r * 2.2);
+    hg.addColorStop(0, "rgba(255,120,40,0.28)");
+    hg.addColorStop(1, "rgba(255,80,20,0)");
+    ctx.fillStyle = hg;
+    ctx.beginPath();
+    ctx.arc(0, 0, r * 2.2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.globalCompositeOperation = "source-over";
+    ctx.rotate(-spin);
+    const n = 9;
+    const pts = [];
+    for (let i = 0; i < n; i++) {
+      const a = (i / n) * Math.PI * 2;
+      const rr = r * (0.86 + 0.2 * Math.sin(seed * 7.3 + i * 2.1));
+      pts.push([Math.cos(a) * rr, Math.sin(a) * rr]);
+    }
+    const bg = ctx.createLinearGradient(-r, -r, r, r);
+    bg.addColorStop(0, "#b9afc8");
+    bg.addColorStop(1, "#453d58");
+    ctx.fillStyle = bg;
+    ctx.beginPath();
+    pts.forEach((p, i) => (i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1])));
     ctx.closePath();
-    ctx.fillStyle = fill;
     ctx.fill();
-  }
-  function disc(x, y, r, fill) {
+    for (let i = 0; i < n; i++) {
+      const p = pts[i], q = pts[(i + 1) % n];
+      ctx.fillStyle = i % 2 ? "rgba(255,255,255,0.10)" : "rgba(0,0,0,0.2)";
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.lineTo(p[0], p[1]);
+      ctx.lineTo(q[0], q[1]);
+      ctx.closePath();
+      ctx.fill();
+    }
+    ctx.strokeStyle = "#2a2340";
+    ctx.lineWidth = 2;
     ctx.beginPath();
-    ctx.arc(x, y, Math.max(0, r), 0, Math.PI * 2);
-    ctx.fillStyle = fill;
-    ctx.fill();
-  }
-  function glow(x, y, r, rgb, a) {
-    const g = ctx.createRadialGradient(x, y, 0, x, y, r);
-    g.addColorStop(0, `rgba(${rgb},${a})`);
-    g.addColorStop(1, `rgba(${rgb},0)`);
-    disc(x, y, r, g);
+    pts.forEach((p, i) => (i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1])));
+    ctx.closePath();
+    ctx.stroke();
+    // glowing lava cracks
+    const pulse = 0.55 + 0.45 * Math.sin(clock * 8 + seed);
+    ctx.globalCompositeOperation = "lighter";
+    ctx.strokeStyle = `rgba(255,120,30,${pulse})`;
+    ctx.lineWidth = 2;
+    ctx.lineCap = "round";
+    ctx.beginPath();
+    ctx.moveTo(pts[0][0] * 0.2, pts[0][1] * 0.2);
+    ctx.lineTo(pts[1][0] * 0.7, pts[1][1] * 0.7);
+    ctx.moveTo(pts[0][0] * 0.2, pts[0][1] * 0.2);
+    ctx.lineTo(pts[4][0] * 0.75, pts[4][1] * 0.75);
+    ctx.moveTo(pts[0][0] * 0.2, pts[0][1] * 0.2);
+    ctx.lineTo(pts[7][0] * 0.6, pts[7][1] * 0.6);
+    ctx.stroke();
+    ctx.restore();
   }
 
-  function startBoss() {
+  function drawShot(s, vx, vy) {
+    ctx.save();
+    ctx.translate(s.x, s.y);
+    if (s.fire) drawFireball(s.r, Math.atan2(-vy, -vx || -1), s.seed || 0);
+    else drawRock(s.r, s.spin || 0, s.seed || 0);
+    ctx.restore();
+  }
+
+  // ---- The Devil -----------------------------------------------------------
+  // Faces left by default. opts: dead, flip, fast (frantic wings), charge (0-1, winding up a throw),
+  // recoil (0-1, just threw), laugh (0-1), nextFire (what is in his hand)
+  function drawDevil(x, y, size, opts = {}) {
+    const t = clock;
+    const dead = !!opts.dead;
+    const charge = dead ? 0 : clamp(opts.charge || 0, 0, 1);
+    const recoil = dead ? 0 : clamp(opts.recoil || 0, 0, 1);
+    const laugh = dead ? 0 : clamp(opts.laugh || 0, 0, 1);
+    const breathe = Math.sin(t * 2.4) * 0.02;
+    const flap = dead ? 0.38 : Math.sin(t * (opts.fast ? 13 : 5.5)) * 0.24 - charge * 0.12;
+    const pulse = 0.5 + 0.5 * Math.sin(t * 6);
+    const TAU = Math.PI * 2;
+
+    ctx.save();
+    ctx.translate(x, y);
+    if (dead) {
+      ctx.translate(0, -26 * size);
+      ctx.rotate(Math.PI / 2);
+    }
+    ctx.scale(size * (opts.flip ? -1 : 1), size);
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
+
+    // hellfire aura + rising flames
+    if (!dead) {
+      ctx.save();
+      ctx.globalCompositeOperation = "lighter";
+      const aura = ctx.createRadialGradient(0, -68, 10, 0, -68, 120);
+      aura.addColorStop(0, `rgba(255,70,40,${0.26 + 0.12 * pulse + charge * 0.2})`);
+      aura.addColorStop(1, "rgba(255,40,20,0)");
+      ctx.fillStyle = aura;
+      ctx.beginPath();
+      ctx.arc(0, -68, 120, 0, TAU);
+      ctx.fill();
+      for (let i = 0; i < 7; i++) {
+        const ph = (t * 0.8 + i * 0.143) % 1;
+        const fxp = Math.sin(t * 1.7 + i * 2.1) * 14 + (i - 3) * 17;
+        const fy = -30 - ph * 100;
+        const rr = (9 * (1 - ph) + 1.5) * 2;
+        const g = ctx.createRadialGradient(fxp, fy, 0, fxp, fy, rr);
+        g.addColorStop(0, `rgba(255,200,80,${0.7 * (1 - ph)})`);
+        g.addColorStop(1, "rgba(255,60,20,0)");
+        ctx.fillStyle = g;
+        ctx.beginPath();
+        ctx.arc(fxp, fy, rr, 0, TAU);
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+
+    // bat wings
+    const wing = (side) => {
+      ctx.save();
+      ctx.translate(side * 16, -68);
+      ctx.rotate(side * flap);
+      const A = [70, -58], B = [102, -20], C = [88, 26], D = [52, 42];
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.lineTo(side * A[0], A[1]);
+      ctx.quadraticCurveTo(side * 68, -30, side * B[0], B[1]);
+      ctx.quadraticCurveTo(side * 72, 6, side * C[0], C[1]);
+      ctx.quadraticCurveTo(side * 56, 24, side * D[0], D[1]);
+      ctx.quadraticCurveTo(side * 26, 20, side * 6, 28);
+      ctx.closePath();
+      const mg = ctx.createLinearGradient(0, 0, side * 100, 0);
+      mg.addColorStop(0, "#7a1228");
+      mg.addColorStop(1, "#2e0713");
+      ctx.fillStyle = mg;
+      ctx.fill();
+      ctx.strokeStyle = "#1d0409";
+      ctx.lineWidth = 2;
+      ctx.stroke();
+      ctx.strokeStyle = "#a02a44";
+      ctx.lineWidth = 3;
+      for (const p of [A, B, C, D]) {
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.lineTo(side * p[0], p[1]);
+        ctx.stroke();
+      }
+      ctx.fillStyle = "#f2e3c2";
+      ctx.beginPath();
+      ctx.arc(side * A[0], A[1], 3, 0, TAU);
+      ctx.fill();
+      ctx.restore();
+    };
+    wing(-1);
+    wing(1);
+
+    // swishing tail with a spade tip
+    {
+      const sw = Math.sin(t * 3) * 10;
+      const sw2 = Math.sin(t * 3 - 1) * 14;
+      const ex = 96, ey = dead ? -6 : -66 + sw2;
+      const c2y = dead ? -20 : -52 + sw;
+      ctx.strokeStyle = "#8f1226";
+      ctx.lineWidth = 7;
+      ctx.beginPath();
+      ctx.moveTo(10, -22);
+      ctx.bezierCurveTo(46, -6 + sw * 0.5, 64, c2y, ex, ey);
+      ctx.stroke();
+      const ang = Math.atan2(ey - c2y, ex - 64);
+      ctx.save();
+      ctx.translate(ex, ey);
+      ctx.rotate(ang);
+      ctx.fillStyle = "#c71a30";
+      ctx.beginPath();
+      ctx.moveTo(11, 0);
+      ctx.lineTo(-2, -9);
+      ctx.lineTo(-6, 0);
+      ctx.lineTo(-2, 9);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+    }
+
+    // legs and hooves
+    for (const side of [-1, 1]) {
+      ctx.fillStyle = "#9c1226";
+      ctx.beginPath();
+      ctx.roundRect(side * 13 - 7, -28, 14, 26, 5);
+      ctx.fill();
+      ctx.fillStyle = "#2a0710";
+      ctx.beginPath();
+      ctx.moveTo(side * 13 - 8, -3);
+      ctx.lineTo(side * 13 + 8, -3);
+      ctx.lineTo(side * 13 + 6, 2);
+      ctx.lineTo(side * 13 - 9, 2);
+      ctx.closePath();
+      ctx.fill();
+    }
+
+    // torso (breathing)
+    ctx.save();
+    ctx.translate(0, -48);
+    ctx.scale(1 + breathe, 1 - breathe);
+    ctx.translate(0, 48);
+    const bg = ctx.createLinearGradient(-26, -80, 26, -16);
+    bg.addColorStop(0, "#e0293f");
+    bg.addColorStop(1, "#8a0f22");
+    ctx.fillStyle = bg;
+    ctx.beginPath();
+    ctx.roundRect(-26, -78, 52, 62, 18);
+    ctx.fill();
+    ctx.fillStyle = "rgba(255,150,90,0.35)";
+    ctx.beginPath();
+    ctx.ellipse(0, -46, 14, 20, 0, 0, TAU);
+    ctx.fill();
+    ctx.strokeStyle = "rgba(120,10,25,0.5)";
+    ctx.lineWidth = 1.5;
+    for (let k = 0; k < 3; k++) {
+      ctx.beginPath();
+      ctx.moveTo(-11, -56 + k * 10);
+      ctx.lineTo(11, -56 + k * 10);
+      ctx.stroke();
+    }
+    ctx.fillStyle = "#2a0710";
+    ctx.fillRect(-26, -28, 52, 8);
+    ctx.fillStyle = "#ffcf4a";
+    ctx.beginPath();
+    ctx.arc(0, -24, 5, 0, TAU);
+    ctx.fill();
+    ctx.fillStyle = "#f2e3c2";
+    for (const side of [-1, 1]) {
+      ctx.beginPath();
+      ctx.moveTo(side * 14, -76);
+      ctx.lineTo(side * 32, -94);
+      ctx.lineTo(side * 27, -70);
+      ctx.closePath();
+      ctx.fill();
+    }
+    ctx.restore();
+
+    const arm = (sx, sy, a1, a2) => {
+      const u = 22, f = 20;
+      const ex = sx - Math.sin(a1) * u, ey = sy + Math.cos(a1) * u;
+      const hx = ex - Math.sin(a2) * f, hy = ey + Math.cos(a2) * f;
+      ctx.strokeStyle = "#8a0f22";
+      ctx.lineWidth = 13;
+      ctx.beginPath();
+      ctx.moveTo(sx, sy);
+      ctx.lineTo(ex, ey);
+      ctx.lineTo(hx, hy);
+      ctx.stroke();
+      ctx.strokeStyle = "#c71a30";
+      ctx.lineWidth = 8;
+      ctx.stroke();
+      ctx.fillStyle = "#f2e3c2";
+      for (const o of [-4, 0, 4]) {
+        ctx.beginPath();
+        ctx.arc(hx + o * 0.8, hy + 5, 2.4, 0, TAU);
+        ctx.fill();
+      }
+      return [hx, hy];
+    };
+    // arm on the far side
+    arm(24, -66, -0.25 + Math.sin(t * 2.4 + 1) * 0.05, -0.45);
+
+    // head
+    ctx.save();
+    ctx.translate(0, laugh > 0 ? -Math.abs(Math.sin(t * 20)) * 3 * laugh : 0);
+    for (const side of [-1, 1]) {
+      const hg = ctx.createLinearGradient(side * 10, -118, side * 36, -160);
+      hg.addColorStop(0, "#7a5a3a");
+      hg.addColorStop(0.6, "#f2e3c2");
+      hg.addColorStop(1, "#fff8e4");
+      ctx.fillStyle = hg;
+      ctx.beginPath();
+      ctx.moveTo(side * 8, -118);
+      ctx.bezierCurveTo(side * 34, -122, side * 44, -138, side * 34, -162);
+      ctx.bezierCurveTo(side * 30, -140, side * 20, -130, side * 20, -112);
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = "rgba(90,60,40,0.5)";
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(side * 22, -122);
+      ctx.lineTo(side * 31, -125);
+      ctx.moveTo(side * 29, -134);
+      ctx.lineTo(side * 37, -136);
+      ctx.stroke();
+      // ears
+      ctx.fillStyle = "#a31328";
+      ctx.beginPath();
+      ctx.moveTo(side * 24, -100);
+      ctx.lineTo(side * 46, -112);
+      ctx.lineTo(side * 27, -86);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = "#5a0b18";
+      ctx.beginPath();
+      ctx.moveTo(side * 27, -98);
+      ctx.lineTo(side * 39, -106);
+      ctx.lineTo(side * 28, -91);
+      ctx.closePath();
+      ctx.fill();
+    }
+    const hgrad = ctx.createRadialGradient(-7, -108, 3, 0, -98, 30);
+    hgrad.addColorStop(0, "#ee3a50");
+    hgrad.addColorStop(1, "#a31328");
+    ctx.fillStyle = hgrad;
+    ctx.beginPath();
+    ctx.arc(0, -98, 27, 0, TAU);
+    ctx.fill();
+    ctx.fillStyle = "rgba(80,0,10,0.22)";
+    ctx.beginPath();
+    ctx.ellipse(0, -84, 21, 9, 0, 0, Math.PI);
+    ctx.fill();
+
+    // brows
+    const slope = 6 + charge * 4 + (laugh ? -3 : 0);
+    ctx.strokeStyle = "#2a0710";
+    ctx.lineWidth = 4.5;
+    ctx.beginPath();
+    ctx.moveTo(-21, -113);
+    ctx.lineTo(-4, -113 + slope);
+    ctx.moveTo(21, -113);
+    ctx.lineTo(4, -113 + slope);
+    ctx.stroke();
+
+    if (dead) {
+      ctx.strokeStyle = "#1b0308";
+      ctx.lineWidth = 3;
+      for (const ex of [-10, 10]) {
+        ctx.beginPath();
+        ctx.moveTo(ex - 5, -105);
+        ctx.lineTo(ex + 5, -95);
+        ctx.moveTo(ex + 5, -105);
+        ctx.lineTo(ex - 5, -95);
+        ctx.stroke();
+      }
+    } else {
+      ctx.save();
+      ctx.globalCompositeOperation = "lighter";
+      for (const ex of [-10, 10]) {
+        const eg = ctx.createRadialGradient(ex, -101, 0, ex, -101, 13);
+        eg.addColorStop(0, `rgba(255,190,60,${0.5 + 0.3 * pulse + charge * 0.3})`);
+        eg.addColorStop(1, "rgba(255,60,20,0)");
+        ctx.fillStyle = eg;
+        ctx.beginPath();
+        ctx.arc(ex, -101, 13, 0, TAU);
+        ctx.fill();
+      }
+      ctx.restore();
+      if (laugh > 0.3) {
+        ctx.strokeStyle = "#ffd23f";
+        ctx.lineWidth = 3.5;
+        for (const ex of [-10, 10]) {
+          ctx.beginPath();
+          ctx.arc(ex, -98, 5, Math.PI * 1.1, Math.PI * 1.9);
+          ctx.stroke();
+        }
+      } else {
+        for (const ex of [-10, 10]) {
+          ctx.fillStyle = "#ffd23f";
+          ctx.beginPath();
+          ctx.ellipse(ex, -101, 6, 4.6, ex * 0.03, 0, TAU);
+          ctx.fill();
+          ctx.fillStyle = "#1b0308";
+          ctx.beginPath();
+          ctx.ellipse(ex - 2.5, -101, 1.7, 4.2, 0, 0, TAU);
+          ctx.fill();
+        }
+      }
+    }
+
+    // grin with fangs + goatee
+    const open = dead ? 0.5 : laugh + charge * 0.4;
+    ctx.fillStyle = "#1b0308";
+    ctx.beginPath();
+    ctx.moveTo(-14, -89);
+    ctx.quadraticCurveTo(0, -78 + open * 10, 14, -89);
+    ctx.quadraticCurveTo(0, -92, -14, -89);
+    ctx.fill();
+    ctx.fillStyle = "#fff3dc";
+    for (const fxp of [-8, 8]) {
+      ctx.beginPath();
+      ctx.moveTo(fxp - 2.8, -89.5);
+      ctx.lineTo(fxp + 2.8, -89.5);
+      ctx.lineTo(fxp, -84);
+      ctx.closePath();
+      ctx.fill();
+    }
+    if (dead) {
+      ctx.fillStyle = "#ff7a9a";
+      ctx.beginPath();
+      ctx.roundRect(-4, -84, 8, 9, 4);
+      ctx.fill();
+    }
+    ctx.fillStyle = "#3a0a14";
+    ctx.beginPath();
+    ctx.moveTo(-6, -73);
+    ctx.lineTo(6, -73);
+    ctx.lineTo(0, -64);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+
+    // throwing arm (front)
+    let a1, a2;
+    if (charge > 0) {
+      const c = charge * charge * (3 - 2 * charge);
+      a1 = lerp(0.2, 2.4, c);
+      a2 = a1 + 0.5;
+    } else {
+      a1 = lerp(0.2 + Math.sin(t * 2.4) * 0.05, 1.5, recoil);
+      a2 = a1 + lerp(0.35, -0.1, recoil);
+    }
+    if (dead) {
+      a1 = 0.6;
+      a2 = 0.9;
+    }
+    const hand = arm(-24, -66, a1, a2);
+    if (charge > 0) {
+      const orbR = 4 + charge * 9;
+      ctx.save();
+      ctx.translate(hand[0], hand[1] - orbR * 0.8);
+      if (opts.nextFire === false) drawRock(orbR, t * 3, 2);
+      else drawFireball(orbR, -Math.PI / 2, 3);
+      ctx.restore();
+    }
+    ctx.restore();
+  }
+
+  function drawFloor() {
+    ctx.drawImage(blockLayer, 0, 0);
+  }
+
+  // ---- Boss fights ----------------------------------------------------------
+  function startBoss(num) {
+    const final = num === 2;
     level = {
-      name: "The Infernal Sovereign",
-      sub: "Level 5: Final Boss",
-      palette: 6,
+      name: final ? "The Devil's Last Stand" : "The Devil's Throne",
+      sub: "",
+      palette: final ? 1 : 0,
       tips: [],
       entities: [],
     };
@@ -3322,52 +2532,32 @@
     rectTile(grid, "#", 0, 0, 1, ROWS);
     rectTile(grid, "#", COLS - 1, 0, 1, ROWS);
     rectTile(grid, "#", 0, 0, COLS, 1);
-    // Elevated arena ledges + spring + updraft for dynamic dodging
-    rectTile(grid, "#", 4, 15, 5, 1);
-    rectTile(grid, "#", 13, 12, 6, 1);
-    rectTile(grid, "=", 2, 19);
-
     crumbles.clear();
     springAnim.clear();
-    ents = [
-      updraft(10, 19, 7.8, 2),
-      mPlat(21, 14, 25, 14, 3, 72),
-    ];
+    ents = [];
     parts = [];
     standingPlat = null;
     blocksDirty = true;
-    pos = { x: 180, y: FLOOR_Y };
+    pos = { x: 220, y: FLOOR_Y };
     vel = { x: 0, y: 0 };
 
     boss = {
-      hp: 8,
-      maxHp: 8,
-      phase: 1,
-      x: BOSS_X,
-      y: 120,
-      targetY: FLOOR_Y - 14,
-      anim: "intro", // "intro" | "hover" | "windup" | "attack" | "enrage" | "defeat"
-      animT: 0,
-      introT: 0,
-      enrageT: 0,
-      endT: -1,
-      hurtFlash: 0,
-      playerInvuln: 0,
-      attackCd: 1.4,
-      attackType: null,
-      attackIdx: 0,
-      windupDur: 0.8,
-      recoil: 0,
-      beam: null,
-      waves: [],
-      meteors: [],
-      orbs: [],
-      bolts: [],
-      sigil: null,
-      sigilCd: 1.0,
-      lastSigilSpot: -1,
+      num,
+      total: final ? 18 : 12,
+      dodged: 0,
+      hearts: 3,
+      shots: [],
+      wait: 2.2,
+      hurt: 0,
+      lastArrival: 0,
       time: 0,
+      endT: -1,
+      nextFire: Math.random() < 0.5,
+      recoil: 0,
+      laugh: 0,
+      landed: false,
     };
+    fx = [];
     state = State.BOSS;
     stateT = 0.0;
     fadeIn = 1.0;
@@ -3377,620 +2567,162 @@
     syncMenuChrome();
   }
 
-  function spawnBossSigil() {
-    const spots = [
-      { x: 140, y: FLOOR_Y - 22 },
-      { x: 470, y: FLOOR_Y - 22 },
-      { x: 6 * TS + 16, y: 15 * TS - 22 },
-      { x: 16 * TS, y: 12 * TS - 22 },
-      { x: 760, y: FLOOR_Y - 22 },
-    ];
-    let idx = Math.floor(Math.random() * spots.length);
-    if (idx === boss.lastSigilSpot) idx = (idx + 1) % spots.length;
-    boss.lastSigilSpot = idx;
-    const sp = spots[idx];
-    boss.sigil = { x: sp.x, y: sp.y, t: 0 };
-    burst({ x: sp.x, y: sp.y }, 14, [[0.35, 0.95, 1.0], [1.0, 0.88, 0.4]], 130, -30, 0.5, 3.8);
-  }
+  const SHOT_X = BOSS_X - 100;
+  const SHOT_Y = FLOOR_Y - 100;
 
-  function beginBossAttack() {
-    const order = ["wave", "meteors", "beam", "orbs"];
-    const type = order[boss.attackIdx % order.length];
-    boss.attackIdx += 1;
-    boss.attackType = type;
-    boss.anim = "windup";
-    boss.animT = 0;
-    const p2 = boss.phase === 2;
-    if (type === "wave") {
-      boss.windupDur = p2 ? 0.65 : 0.8;
-    } else if (type === "meteors") {
-      boss.windupDur = p2 ? 0.68 : 0.82;
-      const count = p2 ? 4 : 3;
-      const lanes = [150, 320, 500, 680, 840];
-      for (let i = lanes.length - 1; i > 0; i--) {
-        const j = Math.floor(Math.random() * (i + 1));
-        [lanes[i], lanes[j]] = [lanes[j], lanes[i]];
-      }
-      for (let i = 0; i < count; i++) {
-        boss.meteors.push({ x: lanes[i] + randRange(-24, 24), y: -40, vy: 0, warn: p2 ? 0.78 : 0.92, active: false, r: 22 });
-      }
-    } else if (type === "beam") {
-      boss.windupDur = p2 ? 0.8 : 0.95;
-      const low = Math.random() < 0.55;
-      const by = low ? FLOOR_Y - 34 : 13.5 * TS;
-      boss.beam = { y: by, warn: boss.windupDur, dur: p2 ? 0.85 : 0.75, active: false };
-    } else if (type === "orbs") {
-      boss.windupDur = p2 ? 0.58 : 0.72;
+  function throwShot() {
+    const final = boss.num === 2;
+    const fire = boss.nextFire;
+    const speed = fire ? (final ? 500 : 400) : (final ? 390 : 310);
+    // never let two attacks arrive too close together to jump both
+    const gap = final ? 1.0 : 1.2;
+    const arrival = boss.time + (SHOT_X - pos.x) / speed;
+    if (arrival < boss.lastArrival + gap) {
+      boss.wait = boss.lastArrival + gap - arrival;
+      return;
     }
+    boss.lastArrival = arrival;
+    const r = fire ? 14 : 18;
+    boss.shots.push({ fire, r, speed, x: SHOT_X, y: SHOT_Y, spin: 0, vy: 0, seed: Math.random() * 10 });
+    boss.nextFire = Math.random() < 0.5;
+    boss.recoil = 1;
+    boss.wait = (final ? 0.9 : 1.25) + Math.random() * 0.5;
+    fxBurst(SHOT_X, SHOT_Y, 12, fire ? ["#ff7a1a", "#ffd24a"] : ["#b8aec8", "#ff8a2a"], 220, 0.4, 3, 0);
     playSfx("vanish");
   }
 
-  function executeBossAttack() {
-    const p2 = boss.phase === 2;
-    boss.anim = "attack";
-    boss.animT = 0;
-    boss.recoil = 1.0;
-
-    if (boss.attackType === "wave") {
-      shake = Math.max(shake, 8);
-      burst({ x: boss.x - 45, y: FLOOR_Y - 6 }, 26, [[1, 0.35, 0.2], [1, 0.82, 0.3]], 240, 260, 0.65, 5);
-      boss.waves.push({ x: boss.x - 45, y: FLOOR_Y, speed: p2 ? 520 : 420, w: 30, h: 62 });
-      if (p2) {
-        boss.waves.push({ x: boss.x + 85, y: FLOOR_Y, speed: 520, w: 30, h: 62 });
-      }
-      playSfx("die");
-    } else if (boss.attackType === "orbs") {
-      const count = p2 ? 3 : 2;
-      for (let i = 0; i < count; i++) {
-        boss.orbs.push({
-          x: boss.x - 50,
-          y: boss.y - 105,
-          vx: -(240 + i * 95 + (p2 ? 40 : 0)),
-          vy: -220 - i * 80,
-          r: 15,
-        });
-      }
-      burst({ x: boss.x - 50, y: boss.y - 105 }, 18, [[1, 0.5, 0.15], [1, 0.88, 0.35]], 190, 120, 0.45, 4.5);
-    } else if (boss.attackType === "beam" && boss.beam) {
-      boss.beam.active = true;
-      shake = Math.max(shake, 7);
-    }
-    boss.attackCd = p2 ? 1.05 : 1.45;
-  }
-
-  function damagePlayerInBoss() {
-    if (boss.playerInvuln > 0 || boss.endT >= 0) return;
-    deaths += 1;
-    if (maxLives > 0) {
-      livesLeft = Math.max(0, livesLeft - 1);
-    }
-    boss.playerInvuln = 1.35;
-    shake = 12;
-    flash = 0.32;
-    playSfx("die");
-    burst({ x: pos.x, y: pos.y - PH * 0.5 }, 32, [[1, 0.35, 0.3], [1, 0.82, 0.3]], 260, 500, 0.7, 5);
-    if (maxLives > 0 && livesLeft <= 0) {
-      boss = null;
-      state = State.GAMEOVER;
-      stateT = 0.0;
-      syncMenuChrome();
-    }
-  }
-
   function updateBoss(dt) {
-    updateMovingEntities(dt);
-    boss.time += dt;
-    boss.hurtFlash = Math.max(0, boss.hurtFlash - dt);
-    boss.playerInvuln = Math.max(0, boss.playerInvuln - dt);
-    boss.recoil = Math.max(0, boss.recoil - dt * 2.8);
-
-    if (boss.anim === "intro") {
-      boss.introT += dt;
-      const k = clamp(boss.introT / 1.35, 0, 1);
-      const eased = 1 - Math.pow(1 - k, 3);
-      boss.y = lerp(110, FLOOR_Y - 14, eased);
-      if (k >= 1) {
-        boss.anim = "hover";
-        shake = Math.max(shake, 9);
-        burst({ x: boss.x, y: FLOOR_Y - 10 }, 36, [[1, 0.35, 0.25], [1, 0.85, 0.35]], 280, 120, 0.7, 5);
-      }
-      updatePlayer(dt);
-      pos.x = clamp(pos.x, 45, 935);
-      return;
-    }
+    boss.recoil = Math.max(0, boss.recoil - dt * 3);
+    boss.laugh = Math.max(0, boss.laugh - dt);
 
     if (boss.endT >= 0) {
       boss.endT += dt;
-      if (Math.random() < dt * 28) {
-        burst(
-          { x: boss.x + randRange(-55, 55), y: boss.y - randRange(25, 165) },
-          6,
-          [[1, 0.88, 0.35], [1, 0.42, 0.2], [0.5, 0.95, 1]],
-          220,
-          -120,
-          0.75,
-          5
-        );
+      const et = boss.endT;
+      if (boss.num === 2 && et > 0.8) {
+        if (Math.random() < dt * 30) {
+          addFx({ kind: "smoke", x: BOSS_X - 150 + randRange(-30, 30), y: FLOOR_Y - 20, vx: randRange(-10, 10), vy: randRange(-60, -30),
+            g: -10, drag: 0.5, l: 1.2, m: 1.2, r: randRange(6, 12), col: "rgb(70,60,80)" });
+        }
+      } else if (boss.num === 1) {
+        const px = BOSS_X + et * et * 40, py = FLOOR_Y - 80 - et * et * 70;
+        if (Math.random() < dt * 40) {
+          addFx({ kind: "glow", x: px + randRange(-20, 20), y: py + randRange(-10, 30), vx: randRange(-30, 30), vy: randRange(20, 80),
+            g: 100, drag: 1, l: 0.7, m: 0.7, r: randRange(2, 5), col: Math.random() < 0.5 ? "#ff7a1a" : "#ffd24a" });
+        }
       }
-      if (boss.endT >= 2.5) {
+      if (et >= 3.6) {
+        const num = boss.num;
         boss = null;
-        completeRun();
+        if (num === 1) advanceOrder();
+        else startScene(OUTRO, () => {
+          rescued = true;
+          advanceOrder();
+        });
       }
       return;
     }
 
+    boss.time += dt;
+    boss.hurt = Math.max(0, boss.hurt - dt);
     totalTime += dt;
     updatePlayer(dt);
-    pos.x = clamp(pos.x, 45, 935);
+    pos.x = clamp(pos.x, 60, 640);
 
-    if (boss.anim === "enrage") {
-      boss.enrageT += dt;
-      boss.y = FLOOR_Y - 26 + Math.sin(clock * 14) * 4;
-      if (boss.enrageT >= 0.95) {
-        boss.anim = "hover";
-        boss.attackCd = 0.65;
+    if (!boss.landed && boss.time >= 1.1) {
+      boss.landed = true;
+      shake = 14;
+      playSfx("land");
+      for (let i = 0; i < 16; i++) {
+        addFx({ kind: "smoke", x: BOSS_X + randRange(-50, 50), y: FLOOR_Y - 4, vx: randRange(-120, 120), vy: randRange(-60, -10),
+          g: 0, drag: 2, l: 0.9, m: 0.9, r: randRange(6, 12), col: "rgb(130,100,110)" });
       }
-    } else {
-      boss.x = BOSS_X + Math.sin(boss.time * 1.4) * 14;
-      const beamHover = boss.beam ? boss.beam.y + 85 : FLOOR_Y - 14 + Math.sin(boss.time * 2.4) * 10;
-      boss.y = moveToward(boss.y, beamHover, 280 * dt);
     }
 
-    if (boss.anim === "hover") {
-      boss.attackCd -= dt;
-      if (boss.attackCd <= 0) beginBossAttack();
-    } else if (boss.anim === "windup") {
-      boss.animT += dt;
-      if (boss.animT >= boss.windupDur) executeBossAttack();
-    } else if (boss.anim === "attack") {
-      boss.animT += dt;
-      if (boss.animT >= 0.38 && !boss.beam) boss.anim = "hover";
-    }
+    boss.wait -= dt;
+    if (boss.landed && boss.wait <= 0 && boss.dodged + boss.shots.length < boss.total) throwShot();
 
     const body = { x: pos.x - PW / 2 + 3, y: pos.y - PH + 4, w: PW - 6, h: PH - 6 };
-
-    // Holy Strike Sigils
-    if (!boss.sigil) {
-      boss.sigilCd -= dt;
-      if (boss.sigilCd <= 0) spawnBossSigil();
-    } else {
-      boss.sigil.t += dt;
-      if (circleHitsRect(boss.sigil.x, boss.sigil.y, 24, body)) {
-        boss.bolts.push({
-          x: boss.sigil.x,
-          y: boss.sigil.y,
-          sx: boss.sigil.x,
-          sy: boss.sigil.y,
-          t: 0,
-        });
-        playSfx("respawn");
-        burst({ x: boss.sigil.x, y: boss.sigil.y }, 16, [[0.45, 0.96, 1], [1, 0.9, 0.45]], 180, -80, 0.45, 4);
-        boss.sigil = null;
-        boss.sigilCd = 2.0;
+    for (let i = boss.shots.length - 1; i >= 0; i--) {
+      const s = boss.shots[i];
+      s.x -= s.speed * dt;
+      s.y = Math.min(FLOOR_Y - s.r, s.y + 520 * dt);
+      const falling = s.y < FLOOR_Y - s.r;
+      s.vy = falling ? 520 : 0;
+      if (!falling && !s.grounded) {
+        s.grounded = true;
+        fxBurst(s.x, FLOOR_Y, 10, s.fire ? ["#ff7a1a", "#ffd24a"] : ["#b8aec8", "#ff8a2a"], 200, 0.5, 3, 500);
       }
-    }
-
-    // Golden Arcane Bolts flying into the Sovereign
-    for (let i = boss.bolts.length - 1; i >= 0; i--) {
-      const b = boss.bolts[i];
-      b.t += dt * 2.6;
-      const k = clamp(b.t, 0, 1);
-      const tx = boss.x;
-      const ty = boss.y - 95;
-      b.x = lerp(b.sx, tx, k);
-      b.y = lerp(b.sy, ty, k) - Math.sin(k * Math.PI) * 90;
-      if (k >= 1) {
-        boss.bolts.splice(i, 1);
-        boss.hp = Math.max(0, boss.hp - 1);
-        boss.hurtFlash = 0.35;
-        boss.recoil = 0.85;
-        shake = Math.max(shake, 10);
-        playSfx("boing");
-        burst({ x: tx, y: ty }, 28, [[1, 0.9, 0.4], [0.4, 0.95, 1], [1, 0.4, 0.2]], 280, 200, 0.6, 5);
-        if (boss.hp <= 0) {
-          boss.endT = 0;
-          boss.anim = "defeat";
-          boss.beam = null;
-          boss.waves = [];
-          boss.meteors = [];
-          boss.orbs = [];
-          boss.sigil = null;
-          shake = 18;
-          playSfx("win");
+      s.spin += dt * 9;
+      emitShotFx(s, -s.speed, s.vy, dt);
+      if (boss.hurt <= 0 && circleHitsRect(s.x, s.y, s.r - 3, body)) {
+        shotImpact(s);
+        boss.shots.splice(i, 1);
+        boss.hearts -= 1;
+        boss.hurt = 1.2;
+        boss.laugh = 0.9;
+        shake = 12;
+        flash = 0.3;
+        playSfx("die");
+        if (boss.hearts <= 0) {
+          deaths += 1;
+          startBoss(boss.num);
           return;
-        } else if (boss.hp <= 4 && boss.phase === 1) {
-          boss.phase = 2;
-          boss.anim = "enrage";
-          boss.enrageT = 0;
-          boss.beam = null;
-          shake = 14;
-          burst({ x: boss.x, y: boss.y - 90 }, 45, [[1, 0.65, 0.2], [1, 0.25, 0.25]], 340, 40, 0.85, 5.5);
         }
+      } else if (s.x < -40) {
+        boss.shots.splice(i, 1);
+        boss.dodged += 1;
       }
     }
 
-    // Active Crimson Shockwaves
-    for (let i = boss.waves.length - 1; i >= 0; i--) {
-      const wv = boss.waves[i];
-      wv.x -= wv.speed * dt;
-      const wr = { x: wv.x - wv.w * 0.5, y: wv.y - wv.h, w: wv.w, h: wv.h };
-      if (rectsIntersect(body, wr)) {
-        damagePlayerInBoss();
-        if (!boss) return;
-      }
-      if (wv.x < -60) boss.waves.splice(i, 1);
-    }
-
-    // Skyfall Meteors
-    for (let i = boss.meteors.length - 1; i >= 0; i--) {
-      const m = boss.meteors[i];
-      if (!m.active) {
-        m.warn -= dt;
-        if (m.warn <= 0) {
-          m.active = true;
-          m.vy = 620;
-        }
-      } else {
-        m.vy = Math.min(920, m.vy + 750 * dt);
-        m.y += m.vy * dt;
-        if (circleHitsRect(m.x, m.y, m.r - 4, body)) {
-          damagePlayerInBoss();
-          if (!boss) return;
-        }
-        if (m.y >= FLOOR_Y - m.r) {
-          shake = Math.max(shake, 5);
-          burst({ x: m.x, y: FLOOR_Y - 6 }, 20, [[1, 0.45, 0.15], [1, 0.85, 0.3]], 240, 380, 0.55, 5);
-          boss.meteors.splice(i, 1);
-        }
-      }
-    }
-
-    // Sweeping / Pulsing Hellfire Beam
-    if (boss.beam) {
-      if (!boss.beam.active) {
-        boss.beam.warn -= dt;
-      } else {
-        boss.beam.dur -= dt;
-        if (rectsIntersect(body, { x: 32, y: boss.beam.y - 13, w: boss.x - 90, h: 26 })) {
-          damagePlayerInBoss();
-          if (!boss) return;
-        }
-        if (boss.beam.dur <= 0) {
-          boss.beam = null;
-          boss.anim = "hover";
-        }
-      }
-    }
-
-    // Bouncing Infernal Orbs
-    for (let i = boss.orbs.length - 1; i >= 0; i--) {
-      const o = boss.orbs[i];
-      o.vy += 980 * dt;
-      o.x += o.vx * dt;
-      o.y += o.vy * dt;
-      if (o.y >= FLOOR_Y - o.r) {
-        o.y = FLOOR_Y - o.r;
-        o.vy = -Math.max(410, Math.abs(o.vy) * 0.88);
-        burst({ x: o.x, y: FLOOR_Y - 2 }, 7, [[1, 0.55, 0.15]], 120, 220, 0.35, 3.5);
-      }
-      if (circleHitsRect(o.x, o.y, o.r - 3, body)) {
-        damagePlayerInBoss();
-        if (!boss) return;
-      }
-      if (o.x < -40) boss.orbs.splice(i, 1);
-    }
-  }
-
-  function drawSovereignBoss(b) {
-    const p2 = b.phase === 2;
-    const isHurt = b.hurtFlash > 0 && Math.floor(clock * 28) % 2 === 0;
-    const isDefeat = b.endT >= 0;
-    const wind = b.anim === "windup" ? clamp(b.animT / Math.max(0.1, b.windupDur), 0, 1) : 0;
-    const rec = b.recoil || 0;
-    const hoverY = isDefeat ? -Math.min(40, b.endT * 20) : Math.sin(clock * 2.8) * 5;
-    const beatSpeed = p2 ? 7.2 : 4.5;
-    const flap = b.anim === "enrage" ? -0.45 : Math.sin(clock * beatSpeed) * 0.26 - wind * 0.32;
-
-    ctx.save();
-    ctx.translate(b.x + rec * 10, b.y + hoverY);
-    if (isDefeat) {
-      ctx.globalAlpha = clamp(1 - Math.max(0, b.endT - 1.5) / 1.0, 0, 1);
-    }
-
-    // Shadow on throne dais
-    ctx.fillStyle = "rgba(0,0,0,0.42)";
-    ctx.beginPath();
-    ctx.ellipse(0, FLOOR_Y - b.y - hoverY + 4, 58, 10, 0, 0, Math.PI * 2);
-    ctx.fill();
-
-    // Sovereign Aura
-    const auraCol = isHurt ? "255,245,190" : (p2 ? "255,140,25" : "220,35,75");
-    glow(0, -105, p2 ? 175 : 145, auraCol, p2 ? 0.42 : 0.3);
-
-    // Enrage shockwave ring
-    if (b.anim === "enrage") {
-      const rr = (b.enrageT / 0.95) * 320;
-      ctx.strokeStyle = `rgba(255,190,60,${1 - b.enrageT / 0.95})`;
-      ctx.lineWidth = 6;
-      ctx.beginPath();
-      ctx.arc(0, -100, rr, 0, Math.PI * 2);
-      ctx.stroke();
-    }
-
-    // Articulated Seraph-Demon Wings
-    for (const side of [-1, 1]) {
-      ctx.save();
-      ctx.translate(side * 22, -118);
-      ctx.scale(side, 1);
-      ctx.rotate(flap);
-      // Outer wing membrane
-      ctx.beginPath();
-      ctx.moveTo(0, 0);
-      ctx.quadraticCurveTo(42, -88, 128, -74);
-      ctx.quadraticCurveTo(96, -34, 114, 12);
-      ctx.quadraticCurveTo(74, -4, 72, 48);
-      ctx.quadraticCurveTo(42, 16, 26, 56);
-      ctx.lineTo(0, 28);
-      ctx.closePath();
-      ctx.fillStyle = isHurt ? "#fff2c2" : (p2 ? "#6e1a0c" : "#2f071f");
-      ctx.fill();
-      ctx.strokeStyle = p2 ? "#ff9838" : "#d63055";
-      ctx.lineWidth = 3;
-      ctx.stroke();
-
-      // Glowing molten wing ribs
-      ctx.strokeStyle = p2 ? "rgba(255,215,90,0.85)" : "rgba(255,80,115,0.65)";
-      ctx.lineWidth = 2;
-      for (const [rx, ry] of [[122, -68], [108, 10], [68, 42]]) {
-        ctx.beginPath();
-        ctx.moveTo(0, 0);
-        ctx.quadraticCurveTo(44, -44, rx, ry);
-        ctx.stroke();
-      }
-      ctx.restore();
-    }
-
-    // Flowing Shadow-Crimson Cloak Tendrils
-    for (let i = -2; i <= 2; i++) {
-      const sway = Math.sin(clock * 4.2 + i * 1.1) * 10;
-      poly(
-        [
-          [i * 12 - 8, -74],
-          [i * 12 + 8, -74],
-          [i * 18 + 14 + sway, -6],
-          [i * 18 - 6 + sway, 4],
-        ],
-        isHurt ? "#ffe8a3" : (i % 2 === 0 ? "#38071a" : "#5e0c28")
-      );
-    }
-
-    // Armored Torso & Molten Core
-    const armorGrad = ctx.createLinearGradient(0, -142, 0, -56);
-    armorGrad.addColorStop(0, isHurt ? "#ffffff" : "#44213e");
-    armorGrad.addColorStop(1, isHurt ? "#ffe0a3" : "#180a1c");
-    poly([[-40, -138], [40, -138], [26, -64], [-26, -64]], armorGrad);
-    ctx.strokeStyle = p2 ? "#ffb84d" : "#ff4762";
-    ctx.lineWidth = 2.5;
-    ctx.stroke();
-
-    // Pulsing Molten Heart Core
-    const coreR = 12 + Math.sin(clock * (p2 ? 12 : 6)) * 2.5;
-    glow(0, -104, coreR * 2.5, p2 ? "255,210,70" : "255,70,85", 0.85);
-    disc(0, -104, coreR, p2 ? "#ffe875" : "#ff4d63");
-    disc(0, -104, coreR * 0.45, "#ffffff");
-
-    // Floating Spiked Pauldrons
-    for (const side of [-1, 1]) {
-      const py = -140 + Math.sin(clock * 3.5 + side) * 3;
-      poly(
-        [
-          [side * 28, py + 12],
-          [side * 66, py - 12],
-          [side * 58, py + 22],
-          [side * 24, py + 28],
-        ],
-        isHurt ? "#fff0be" : "#2e132d"
-      );
-      poly([[side * 50, py - 5], [side * 72, py - 24], [side * 60, py + 6]], p2 ? "#ffd35c" : "#ff3b55");
-    }
-
-    // Articulated Weapon Arm & Infernal Halberd
-    ctx.save();
-    const swingAng = wind * 0.85 - rec * 1.15;
-    ctx.translate(-38, -118);
-    ctx.rotate(swingAng);
-    // Arm
-    ctx.strokeStyle = "#8c132b";
-    ctx.lineWidth = 12;
-    ctx.lineCap = "round";
-    ctx.beginPath();
-    ctx.moveTo(0, 0);
-    ctx.lineTo(-22, 22);
-    ctx.lineTo(-36, 4);
-    ctx.stroke();
-    // Halberd shaft
-    ctx.save();
-    ctx.translate(-36, 4);
-    ctx.rotate(-0.35);
-    ctx.strokeStyle = "#2b1628";
-    ctx.lineWidth = 6;
-    ctx.beginPath();
-    ctx.moveTo(0, 75);
-    ctx.lineTo(0, -110);
-    ctx.stroke();
-    // Glowing Halberd Blade
-    poly([[0, -138], [16, -96], [0, -80], [-22, -98]], p2 ? "#ffd35c" : "#ff4d5a");
-    poly([[0, -128], [8, -98], [0, -88], [-11, -100]], "#fff5cf");
-    if (wind > 0) {
-      glow(0, -110, 24 + wind * 32, "255,170,45", 0.85);
-    }
-    ctx.restore();
-    ctx.restore();
-
-    // Back Arm
-    ctx.strokeStyle = "#6e0e22";
-    ctx.lineWidth = 11;
-    ctx.lineCap = "round";
-    ctx.beginPath();
-    ctx.moveTo(36, -118);
-    ctx.lineTo(54, -92);
-    ctx.lineTo(42, -68 - wind * 18);
-    ctx.stroke();
-
-    // Horned Crowned Head
-    ctx.save();
-    ctx.translate(0, -165);
-    ctx.rotate(-rec * 0.14);
-    // Sweeping obsidian horns
-    for (const side of [-1, 1]) {
-      ctx.beginPath();
-      ctx.moveTo(side * 12, -16);
-      ctx.bezierCurveTo(side * 48, -22, side * 56, -54, side * 38, -76);
-      ctx.bezierCurveTo(side * 38, -46, side * 26, -38, side * 24, -8);
-      ctx.closePath();
-      ctx.fillStyle = isHurt ? "#fff3cf" : "#1c0916";
-      ctx.fill();
-      ctx.strokeStyle = p2 ? "#ffbe4f" : "#ff3d54";
-      ctx.lineWidth = 2;
-      ctx.stroke();
-    }
-    // Helmet / Faceplate
-    poly([[-24, -14], [0, -28], [24, -14], [18, 18], [0, 28], [-18, 18]], isHurt ? "#ffffff" : "#2c1126");
-    // Glowing Crown Gem
-    poly([[0, -26], [6, -16], [0, -8], [-6, -16]], p2 ? "#ffe875" : "#ff4d63");
-    // Blazing Eyes
-    if (!isDefeat) {
-      const eyeCol = p2 ? "#ffe875" : "#ff5252";
-      for (const side of [-1, 1]) {
-        glow(side * 9, -2, 12, p2 ? "255,220,75" : "255,60,60", 0.85);
-        poly([[side * 3, -2], [side * 15, -7], [side * 13, 3]], eyeCol);
-      }
-    }
-    ctx.restore();
-
-    ctx.restore();
-  }
-
-  function drawBossArenaDetails() {
-    // Ornate Throne Dais on right side
-    ctx.fillStyle = "rgba(38, 14, 34, 0.92)";
-    ctx.fillRect(BOSS_X - 90, FLOOR_Y - 14, 175, 14);
-    ctx.fillStyle = "rgba(255, 65, 85, 0.65)";
-    ctx.fillRect(BOSS_X - 90, FLOOR_Y - 14, 175, 3);
-
-    // Arena Floor Rune Circles
-    for (const rx of [220, 520, 820]) {
-      const pulse = 0.22 + 0.14 * Math.sin(clock * 3.0 + rx * 0.01);
-      ctx.strokeStyle = rgba(1.0, boss.phase === 2 ? 0.72 : 0.32, 0.35, pulse);
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.ellipse(rx, FLOOR_Y + 2, 46, 7, 0, 0, Math.PI * 2);
-      ctx.stroke();
+    if (boss.dodged >= boss.total) {
+      boss.endT = 0;
+      shake = 16;
+      playSfx("win");
+      burst({ x: BOSS_X, y: FLOOR_Y - 80 }, 60, [[1, 0.4, 0.2], [1, 0.85, 0.3]], 360, 500, 1.1, 5.5);
+      fxBurst(BOSS_X, FLOOR_Y - 80, 40, ["#ff7a1a", "#ffd24a", "#ff3b20"], 420, 1.0, 5, 300);
     }
   }
 
   function drawBoss() {
-    drawTiles();
-    drawEnts();
-    drawBossArenaDetails();
-
-    // Holy Strike Sigil
-    if (boss.sigil) {
-      const s = boss.sigil;
-      const p = 0.5 + 0.5 * Math.sin(clock * 7);
-      glow(s.x, s.y, 34 + p * 8, "90,235,255", 0.55);
-      ctx.save();
-      ctx.translate(s.x, s.y);
-      ctx.rotate(clock * 2.2);
-      ctx.strokeStyle = "#6ce5ff";
-      ctx.lineWidth = 2.5;
-      ctx.strokeRect(-14, -14, 28, 28);
-      ctx.rotate(Math.PI / 4);
-      ctx.strokeStyle = "#ffd35c";
-      ctx.strokeRect(-14, -14, 28, 28);
-      ctx.restore();
-      disc(s.x, s.y, 6 + p * 2, "#ffffff");
+    drawFloor();
+    const final = boss.num === 2;
+    const t = boss.endT;
+    let dx = BOSS_X;
+    let dy = FLOOR_Y - 4 + Math.sin(clock * 2.5) * 5;
+    if (boss.time < 1.1 && t < 0) {
+      const k = 1 - boss.time / 1.1;
+      dy -= k * k * 520;
     }
 
-    // Golden Arcane Bolts
-    for (const b of boss.bolts) {
-      glow(b.x, b.y, 26, "255,220,90", 0.9);
-      disc(b.x, b.y, 8, "#fff7c8");
+    // ground shadow
+    const grounded = t < 0 || (final && t <= 0.8);
+    if (grounded) {
+      const alt = Math.max(0, FLOOR_Y - dy);
+      ctx.fillStyle = `rgba(0,0,0,${clamp(0.38 - alt * 0.0008, 0, 0.38)})`;
+      ctx.beginPath();
+      ctx.ellipse(dx, FLOOR_Y + 2, 60 - clamp(alt, 0, 300) * 0.1, 9, 0, 0, Math.PI * 2);
+      ctx.fill();
     }
 
-    // Meteor Warning Pillars & Meteors
-    for (const m of boss.meteors) {
-      if (!m.active) {
-        const a = 0.2 + 0.35 * Math.sin(clock * 24);
-        ctx.fillStyle = `rgba(255, 80, 40, ${a})`;
-        ctx.fillRect(m.x - 18, TS, 36, FLOOR_Y - TS);
-        ctx.strokeStyle = "rgba(255,220,100,0.85)";
-        ctx.lineWidth = 2;
-        ctx.strokeRect(m.x - 18, FLOOR_Y - 12, 36, 12);
-      } else {
-        glow(m.x, m.y, m.r * 2.4, "255,110,30", 0.75);
-        disc(m.x, m.y, m.r, "#ff681f");
-        disc(m.x, m.y + 4, m.r * 0.55, "#ffe88c");
-      }
+    if (t < 0) {
+      const more = boss.dodged + boss.shots.length < boss.total;
+      const chargeTime = 0.55;
+      drawDevil(dx, dy, 1.5, {
+        charge: more && boss.landed && boss.wait < chargeTime ? 1 - boss.wait / chargeTime : 0,
+        recoil: boss.recoil,
+        laugh: boss.laugh / 0.9,
+        nextFire: boss.nextFire,
+      });
+    } else if (final) {
+      drawDevil(t > 0.8 ? BOSS_X - 150 : BOSS_X, FLOOR_Y, 1.5, { dead: t > 0.8 });
+    } else {
+      drawDevil(BOSS_X + t * t * 40, FLOOR_Y - t * t * 70, 1.5, { fast: true, laugh: 1 });
     }
 
-    // Sweeping Hellfire Beam
-    if (boss.beam) {
-      const bx1 = 32;
-      const bx2 = boss.x - 70;
-      const by = boss.beam.y;
-      if (!boss.beam.active) {
-        ctx.save();
-        ctx.strokeStyle = `rgba(255,80,80,${0.4 + 0.45 * Math.sin(clock * 26)})`;
-        ctx.lineWidth = 3;
-        ctx.setLineDash([10, 8]);
-        ctx.beginPath();
-        ctx.moveTo(bx1, by);
-        ctx.lineTo(bx2, by);
-        ctx.stroke();
-        ctx.restore();
-      } else {
-        ctx.fillStyle = "rgba(255,50,60,0.38)";
-        ctx.fillRect(bx1, by - 20, bx2 - bx1, 40);
-        ctx.fillStyle = "rgba(255,150,55,0.85)";
-        ctx.fillRect(bx1, by - 11, bx2 - bx1, 22);
-        ctx.fillStyle = "rgba(255,250,220,0.95)";
-        ctx.fillRect(bx1, by - 4, bx2 - bx1, 8);
-      }
-    }
+    drawFx();
+    for (const s of boss.shots) drawShot(s, -s.speed, s.vy || 0);
 
-    // Crimson Shockwaves
-    for (const wv of boss.waves) {
-      glow(wv.x, wv.y - wv.h * 0.45, 50, "255,60,60", 0.55);
-      poly(
-        [
-          [wv.x - wv.w * 0.5, wv.y],
-          [wv.x + wv.w * 0.5, wv.y],
-          [wv.x + wv.w * 0.15, wv.y - wv.h],
-          [wv.x - wv.w * 0.4, wv.y - wv.h * 0.7],
-        ],
-        "#ff3b48"
-      );
-      poly(
-        [
-          [wv.x - wv.w * 0.25, wv.y],
-          [wv.x + wv.w * 0.25, wv.y],
-          [wv.x, wv.y - wv.h * 0.8],
-        ],
-        "#ffe082"
-      );
-    }
-
-    // Bouncing Infernal Orbs
-    for (const o of boss.orbs) {
-      glow(o.x, o.y, o.r * 2.4, "255,100,25", 0.7);
-      disc(o.x, o.y, o.r, "#ff5b24");
-      disc(o.x, o.y, o.r * 0.48, "#fff2ad");
-    }
-
-    drawSovereignBoss(boss);
-
-    if (boss.playerInvuln <= 0 || Math.floor(clock * 14) % 2 === 0) {
+    if (boss.hurt <= 0 || Math.floor(clock * 12) % 2 === 0) {
       drawHero(pos, { x: squash.x * PLAYER_SCALE, y: squash.y * PLAYER_SCALE }, face, animT * 18.0,
         onGround && Math.abs(vel.x) > 30.0, !onGround, vel.y);
     }
@@ -4000,39 +2732,163 @@
       ctx.fillRect(pt.x - pt.s / 2, pt.y - pt.s / 2, pt.s, pt.s);
     }
 
-    // Boss HUD
-    ctx.fillStyle = rgba(0.04, 0.02, 0.08, 0.82);
-    ctx.fillRect(0, 0, W, 34);
-    ctx.fillStyle = rgba(1.0, 0.25, 0.38, 0.4);
-    ctx.fillRect(0, 33, W, 1);
-    drawText("LEVEL 5/5  -  THE INFERNAL SOVEREIGN", 14, 23, 16, [1, 0.82, 0.86]);
-    if (timerDisabled) {
-      drawText("NO TIMER", 0, 23, 15, [0.65, 0.9, 1.0], "center", W);
-    } else {
-      drawText(fmtTime(Math.ceil(Math.max(0, TIME_LIMIT - limitTime))), 0, 23, 16, [0.92, 0.92, 1], "center", W);
+    drawText(level.name.toUpperCase(), 0, 54, 30, [1, 0.55, 0.55], "center", W);
+    drawText("JUMP over the fire and rocks!", 0, 84, 19, [1, 0.92, 0.62], "center", W);
+    const bx = W / 2 - 200, by = 100;
+    const pct = clamp(1 - boss.dodged / boss.total, 0, 1);
+    ctx.fillStyle = "rgba(0,0,0,0.6)";
+    ctx.beginPath();
+    ctx.roundRect(bx - 3, by - 3, 406, 18, 9);
+    ctx.fill();
+    if (pct > 0) {
+      const bgr = ctx.createLinearGradient(bx, 0, bx + 400, 0);
+      bgr.addColorStop(0, "#ff3b48");
+      bgr.addColorStop(1, "#ff9a3c");
+      ctx.fillStyle = bgr;
+      ctx.beginPath();
+      ctx.roundRect(bx, by, Math.max(8, 400 * pct), 12, 6);
+      ctx.fill();
     }
-    drawText(formatLivesHud(), 0, 23, 16, maxLives > 0 && livesLeft <= 1 ? [1, 0.32, 0.4] : [1, 0.52, 0.65], "right", W - 235);
-    drawText(`DEATHS: ${deaths}`, 0, 23, 16, [0.92, 0.72, 0.8], "right", W - 115);
-
-    drawText("LORD MALAKOR, THE INFERNAL SOVEREIGN", 0, 58, 22, [1, 0.76, 0.52], "center", W);
-    drawText("Touch glowing Cyan Sigils to strike the Sovereign!", 0, 82, 16, [0.68, 0.94, 1], "center", W);
-    ctx.fillStyle = "rgba(0,0,0,0.65)";
-    ctx.fillRect(W / 2 - 220, 92, 440, 14);
-    ctx.fillStyle = boss.phase === 2 ? "#ff9e2c" : "#ff3b48";
-    ctx.fillRect(W / 2 - 218, 94, 436 * (boss.hp / boss.maxHp), 10);
-    ctx.strokeStyle = "rgba(255,215,120,0.55)";
-    ctx.lineWidth = 1.5;
-    ctx.strokeRect(W / 2 - 220, 92, 440, 14);
-
-    if (boss.anim === "enrage") {
-      drawText("PHASE 2: INFERNAL WRATH!", 0, 280, 42, [1, 0.78, 0.25], "center", W);
+    drawText(`LIVES: ${"♥".repeat(boss.hearts)}`, 0, 54, 22, [1, 0.5, 0.6], "right", W - 240);
+    drawText(fmtTime(Math.ceil(Math.max(0, TIME_LIMIT - limitTime))), 0, 82, 16, [0.92, 0.92, 1], "right", W - 240);
+    if (t >= 0) {
+      drawText(final ? "The Devil is defeated!" : "The Devil escapes!", 0, 280, 52, [1, 0.88, 0.5], "center", W);
+      drawText(final ? "Your brother must be close..." : "\"Catch me if you can! Your brother stays with me!\"",
+        0, 325, 24, [0.95, 0.85, 1], "center", W);
     }
-    if (boss.endT >= 0) {
-      drawText("THE SOVEREIGN HAS FALLEN!", 0, 275, 52, [1, 0.88, 0.45], "center", W);
-      drawText("Victory awaits...", 0, 322, 24, [0.95, 0.9, 1], "center", W);
-    }
-    drawTopLeftInfo(52);
+    drawTopLeftInfo(22);
   }
+
+  // ---- Cutscenes ------------------------------------------------------------
+  const SLIDE_TIME = 4.0;
+  const ease = (t) => clamp(t, 0, 1);
+
+  const INTRO = [
+    {
+      text: "You and your little brother lived a quiet life...",
+      draw: () => {
+        hero(560, FLOOR_Y, 3, 1, false);
+        hero(720, FLOOR_Y, 2.2, -1, false, brotherTheme());
+      },
+    },
+    {
+      text: "Until one night, the Devil came.",
+      draw: (t) => {
+        hero(560, FLOOR_Y, 3, 1, false);
+        hero(720, FLOOR_Y, 2.2, 1, false, brotherTheme());
+        drawDevil(1400 - 480 * ease(t / 2.5), FLOOR_Y - 60, 1.7);
+      },
+    },
+    {
+      text: "He grabbed your brother and flew to his castle!",
+      draw: (t) => {
+        const x = 800 + t * 170;
+        const y = FLOOR_Y - 60 - t * 90;
+        drawDevil(x, y, 1.7, { flip: true, fast: true });
+        hero(x - 60, y + 20, 1.6, -1, false, brotherTheme());
+        hero(560, FLOOR_Y, 3, 1, false);
+      },
+    },
+    {
+      text: "Escape all 20 rooms of the castle. Bring him home.",
+      draw: (t) => {
+        hero(300 + t * 190, FLOOR_Y, 3, 1, true);
+      },
+    },
+  ];
+
+  function drawCage(x, open) {
+    ctx.strokeStyle = "#c9c2d8";
+    ctx.lineWidth = 5;
+    ctx.strokeRect(x - 70, FLOOR_Y - 140 - open * 220, 140, 140);
+    for (let i = -45; i <= 45; i += 22.5) {
+      ctx.beginPath();
+      ctx.moveTo(x + i, FLOOR_Y - 140 - open * 220);
+      ctx.lineTo(x + i, FLOOR_Y - open * 220);
+      ctx.stroke();
+    }
+  }
+
+  const OUTRO = [
+    {
+      text: "The Devil has fallen. Beyond him is the last room.",
+      draw: (t) => {
+        drawDevil(660, FLOOR_Y, 1.5, { dead: true });
+        hero(200 + t * 90, FLOOR_Y, 3, 1, true);
+      },
+    },
+    {
+      text: "\"Brother! You came for me!\"",
+      draw: (t) => {
+        hero(860, FLOOR_Y, 2.2, -1, false, brotherTheme());
+        drawCage(860, ease((t - 1.2) / 1.5));
+        hero(500, FLOOR_Y, 3, 1, false);
+      },
+    },
+    {
+      text: "At last, the two of you are together again.",
+      draw: (t) => {
+        const k = ease(t / 2);
+        hero(500 + 100 * k, FLOOR_Y, 3, 1, k < 1);
+        hero(860 - 170 * k, FLOOR_Y, 2.2, -1, k < 1, brotherTheme());
+        if (k >= 1) drawText("♥", 0, FLOOR_Y - 150 - Math.sin(clock * 3) * 8, 60, [1, 0.4, 0.55], "center", W);
+      },
+    },
+    {
+      text: "And so you walked home, side by side.  THE END",
+      draw: (t) => {
+        hero(420 + t * 150, FLOOR_Y, 3, 1, true);
+        hero(320 + t * 150, FLOOR_Y, 2.2, 1, true, brotherTheme());
+      },
+    },
+  ];
+
+  function startScene(slides, done) {
+    level = { name: "", sub: "", palette: slides === INTRO ? 2 : 1, tips: [], entities: [] };
+    grid = blankGrid();
+    rectTile(grid, "#", 0, 20, COLS, 2);
+    crumbles.clear();
+    ents = [];
+    parts = [];
+    blocksDirty = true;
+    scene = { slides, i: 0, t: 0, done };
+    fx = [];
+    camSceneOff(); // opening / ending -> camera off
+    state = State.SCENE;
+    fadeIn = 1.0;
+    keys.clear();
+    syncMenuChrome();
+  }
+
+  function advanceScene() {
+    scene.i += 1;
+    scene.t = 0;
+    fadeIn = 1.0;
+    if (scene.i >= scene.slides.length) {
+      const done = scene.done;
+      scene = null;
+      done();
+    }
+  }
+
+  function updateScene(dt) {
+    if (gEnabled) toggleHandCam(); // keep the camera off for the whole animation
+    scene.t += dt;
+    if (scene.t >= SLIDE_TIME) advanceScene();
+  }
+
+  function drawScene() {
+    const slide = scene.slides[scene.i];
+    drawFloor();
+    slide.draw(scene.t);
+    resetTf();
+    drawText(slide.text, 0, 130, 34, [1, 0.94, 0.85], "center", W);
+    drawText("Press SPACE or click to continue", 0, 690, 17, [0.85, 0.8, 0.95], "center", W);
+  }
+
+  canvas.addEventListener("click", () => {
+    if (state === State.SCENE && !isAnyModalOpen()) advanceScene();
+  });
 
   // --------------------------------------------------------------------------
   // Level Editor (levels are saved in this browser)
@@ -4045,16 +2901,52 @@
   const edLabel = document.getElementById("ed-label");
   const edStatus = document.getElementById("ed-status");
   const edTools = document.getElementById("ed-tools");
-  const TOOLS = [
-    ["#", "Block"], ["^", "Spikes"], ["v", "Top spikes"], ["~", "Lava"], ["f", "Crumble"], ["=", "Spring"],
-    ["sawx", "Saw ↔"], ["sawy", "Saw ↕"], ["platx", "Platform ↔"], ["platy", "Lift ↕"],
-    ["text", "Text"], ["start", "Start"], ["E", "Exit"], [".", "Erase"],
+  const TOOL_GROUPS = [
+    { name: "Terrain", color: "#8fd0ff", tools: [
+      ["#", "Block", "Solid stone block"],
+      ["i", "Ice ❄", "Slippery ice block - you slide!"],
+      ["f", "Crumble", "Falls apart after you stand on it"],
+      ["-", "One-way", "Jump up through it and stand on top. Hold Down to drop through"],
+      ["<", "Belt ◀", "Conveyor belt pushing left"],
+      [">", "Belt ▶", "Conveyor belt pushing right"],
+    ] },
+    { name: "Hazards", color: "#ff7a7a", tools: [
+      ["^", "Spikes", "Floor spikes"],
+      ["v", "Top spikes", "Ceiling spikes"],
+      ["~", "Lava", "Molten lava"],
+      ["fireL", "Fire ←", "Shoots fireballs to the left"],
+      ["fireR", "Fire →", "Shoots fireballs to the right"],
+      ["rockdrop", "Rock ↓", "Drops rocks downward"],
+      ["sawx", "Saw ↔", "Sawblade moving left and right"],
+      ["sawy", "Saw ↕", "Sawblade moving up and down"],
+    ] },
+    { name: "Movers", color: "#ffd35c", tools: [
+      ["=", "Spring", "Bounce pad"],
+      ["platx", "Platform ↔", "Platform moving sideways"],
+      ["platy", "Lift ↕", "Platform moving up and down"],
+    ] },
+    { name: "Level", color: "#9dffb0", tools: [
+      ["start", "Start", "Where you begin"],
+      ["E", "Exit", "The door to finish the level"],
+      ["text", "Text", "Place words from the Text box"],
+      [".", "Erase", "Erase anything (or use right-click)"],
+    ] },
   ];
+  const TOOLS = TOOL_GROUPS.flatMap((g) => g.tools.map((t) => [t[0], t[1], t[2], g.color]));
+  const VALID_TILES = ".#^v~f=Ei<>-";
   let customLevels = [];
   let edIndex = 0;
   let edTool = "#";
   let edHover = null;
   let edPainting = false;
+  let edErasing = false;
+  let edRectStart = null;
+  let edLastCell = null;
+  let edGrid = true;
+  let edUndoStack = [];
+  let edRedoStack = [];
+  const edInfo = document.getElementById("ed-info");
+  const edBtns = new Map();
 
   try {
     const saved = JSON.parse(localStorage.getItem(STORAGE_CUSTOM_KEY) || "[]");
@@ -4091,6 +2983,9 @@
       else if (it.type === "sawy") entities.push(vSaw(it.x, Math.max(1, it.y - 3), Math.min(ROWS - 3, it.y + 3), 85, 0.5));
       else if (it.type === "platx") entities.push(mPlat(it.x, it.y, Math.min(COLS - 4, it.x + 6), it.y, 3, 80));
       else if (it.type === "platy") entities.push(mPlat(it.x, it.y, it.x, Math.max(2, it.y - 6), 3, 80));
+      else if (it.type === "fireL") entities.push(mShooter(it.x, it.y, "l", "fire"));
+      else if (it.type === "fireR") entities.push(mShooter(it.x, it.y, "r", "fire"));
+      else if (it.type === "rockdrop") entities.push(mShooter(it.x, it.y, "d", "rock", 2.4));
       else if (it.type === "text") texts.push(it);
     }
     return {
@@ -4136,6 +3031,8 @@
   function openEditor() {
     if (!customLevels.length) customLevels.push(newCustomLevel());
     edIndex = clamp(edIndex, 0, customLevels.length - 1);
+    edUndoStack = [];
+    edRedoStack = [];
     state = State.EDITOR;
     shake = 0;
     flash = 0;
@@ -4173,7 +3070,58 @@
     def.rows[y] = def.rows[y].slice(0, x) + ch + def.rows[y].slice(x + 1);
   }
 
-  function paintAt(cell) {
+  function edSnapshot() {
+    const d = customLevels[edIndex];
+    return JSON.stringify({ rows: d.rows, items: d.items, start: d.start });
+  }
+  function edPushUndo() {
+    edUndoStack.push(edSnapshot());
+    if (edUndoStack.length > 80) edUndoStack.shift();
+    edRedoStack = [];
+  }
+  function edEndStroke() {
+    // forget strokes that changed nothing
+    if (edUndoStack.length && edUndoStack[edUndoStack.length - 1] === edSnapshot()) edUndoStack.pop();
+  }
+  function edRestore(snap) {
+    const d = customLevels[edIndex];
+    const st = JSON.parse(snap);
+    d.rows = st.rows;
+    d.items = st.items;
+    d.start = st.start;
+    saveCustomLevels();
+    showEditorLevel();
+  }
+  function edUndo() {
+    if (!edUndoStack.length) {
+      edStatus.textContent = "Nothing to undo";
+      return;
+    }
+    edRedoStack.push(edSnapshot());
+    edRestore(edUndoStack.pop());
+    edStatus.textContent = "Undone";
+  }
+  function edRedo() {
+    if (!edRedoStack.length) {
+      edStatus.textContent = "Nothing to redo";
+      return;
+    }
+    edUndoStack.push(edSnapshot());
+    edRestore(edRedoStack.pop());
+    edStatus.textContent = "Redone";
+  }
+  function selectTool(id) {
+    edTool = id;
+    for (const [k, b] of edBtns) b.classList.toggle("selected", k === id);
+    const t = TOOLS.find((x) => x[0] === id);
+    if (t) edStatus.textContent = t[2];
+  }
+  function cycleTool(d) {
+    const i = TOOLS.findIndex((t) => t[0] === edTool);
+    selectTool(TOOLS[(i + d + TOOLS.length) % TOOLS.length][0]);
+  }
+
+  function paintAt(cell, quiet = false, tool = edTool) {
     const { x, y } = cell;
     // the outer wall and ceiling are fixed
     if (x < 1 || x > COLS - 2 || y < 1 || y > ROWS - 1) return;
@@ -4182,13 +3130,13 @@
       def.items = def.items.filter((it) => it.x !== x || it.y !== y);
     };
 
-    if (edTool === ".") {
+    if (tool === ".") {
       setTile(def, x, y, ".");
       removeItems();
-    } else if (edTool === "start") {
+    } else if (tool === "start") {
       setTile(def, x, y, ".");
       def.start = { x, y };
-    } else if (edTool === "text") {
+    } else if (tool === "text") {
       const text = edLabel.value.trim();
       if (!text) {
         edStatus.textContent = "Type your words in the Text box first";
@@ -4196,17 +3144,19 @@
       }
       removeItems();
       def.items.push({ type: "text", x, y, text });
-    } else if (edTool.length > 1) {
+    } else if (tool.length > 1) {
       setTile(def, x, y, ".");
       removeItems();
-      def.items.push({ type: edTool, x, y });
+      def.items.push({ type: tool, x, y });
     } else {
-      if (edTool === "E") def.rows = def.rows.map((r) => r.replace(/E/g, "."));
+      if (tool === "E") def.rows = def.rows.map((r) => r.replace(/E/g, "."));
       removeItems();
-      setTile(def, x, y, edTool);
+      setTile(def, x, y, tool);
     }
-    saveCustomLevels();
-    showEditorLevel();
+    if (!quiet) {
+      saveCustomLevels();
+      showEditorLevel();
+    }
   }
 
   function playCustomLevel() {
@@ -4215,20 +3165,69 @@
       edStatus.textContent = "Place an Exit first";
       return;
     }
-    if (!timerDisabled && isLocked) {
+    if (isLocked) {
       showLock();
       return;
     }
     ensureAudio();
     leaveEditorScreen();
-    runMode = "editor";
     deaths = 0;
-    livesLeft = maxLives;
     totalTime = 0;
-    checkpoint = null;
     loadLevel(-1);
     beginPlay();
     document.activeElement.blur();
+  }
+
+  function drawShooterAim(e) {
+    const dx = e.dir === "l" ? -1 : e.dir === "r" ? 1 : 0;
+    const dy = dx ? 0 : 1;
+    let cx = Math.floor(e.x / TS), cy = Math.floor(e.y / TS);
+    for (let n = 0; n < 60; n++) {
+      const nx = cx + dx, ny = cy + dy;
+      if (ny >= ROWS || isSolid(nx, ny)) break;
+      cx = nx;
+      cy = ny;
+    }
+    ctx.save();
+    ctx.strokeStyle = e.kind === "fire" ? "rgba(255,140,60,0.75)" : "rgba(200,190,230,0.75)";
+    ctx.lineWidth = 2;
+    ctx.setLineDash([4, 5]);
+    ctx.beginPath();
+    ctx.moveTo(e.x + dx * TS * 0.5, e.y + dy * TS * 0.5);
+    ctx.lineTo(cx * TS + TS / 2 + dx * TS * 0.5, cy * TS + TS / 2 + dy * TS * 0.5);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  const GHOST_LABELS = { sawx: "S↔", sawy: "S↕", platx: "P↔", platy: "L↕", fireL: "F←", fireR: "F→", rockdrop: "R↓", start: "S", text: "T" };
+
+  function drawGhost(cell) {
+    if (cell.x < 1 || cell.x > COLS - 2 || cell.y < 1 || cell.y > ROWS - 1) return;
+    const px = cell.x * TS, py = cell.y * TS;
+    ctx.save();
+    ctx.globalAlpha = 0.55;
+    switch (edTool) {
+      case "#": drawBlock(ctx, px, py, cell.x, cell.y); break;
+      case "i": drawIce(ctx, px, py, cell.x, cell.y); break;
+      case "f": drawCrumble(px, py, { x: cell.x, y: cell.y, state: 0, t: 0 }); break;
+      case "^": drawSpike(px, py, 0); break;
+      case "v": drawSpike(px, py, 1); break;
+      case "~": drawLava(px, py, cell.x); break;
+      case "=": drawSpring(px, py, "ghost"); break;
+      case "E": drawDoor(px, py); break;
+      case "<": drawBelt(px, py, -1); break;
+      case ">": drawBelt(px, py, 1); break;
+      case "-": drawOneWay(px, py); break;
+      case ".":
+        ctx.fillStyle = "rgba(255,60,60,0.35)";
+        ctx.fillRect(px, py, TS, TS);
+        break;
+      default:
+        ctx.fillStyle = "rgba(255,211,92,0.35)";
+        ctx.fillRect(px + 2, py + 2, TS - 4, TS - 4);
+        drawText(GHOST_LABELS[edTool] || "?", px + TS / 2, py + 21, 13, [1, 1, 1], "center");
+    }
+    ctx.restore();
   }
 
   function drawEditor() {
@@ -4238,19 +3237,34 @@
     const def = customLevels[edIndex];
     drawHero(pos, { x: PLAYER_SCALE, y: PLAYER_SCALE }, 1, 0, false, false, 0);
     resetTf();
+    for (const e of ents) if (e.type === "shooter") drawShooterAim(e);
     drawText("START", def.start.x * TS + TS / 2, def.start.y * TS - 14, 12, [0.45, 0.96, 0.55], "center");
-    ctx.strokeStyle = "rgba(255,255,255,0.08)";
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    for (let x = TS; x < W; x += TS) {
-      ctx.moveTo(x + 0.5, 0);
-      ctx.lineTo(x + 0.5, H);
+    if (edGrid) {
+      ctx.strokeStyle = "rgba(255,255,255,0.08)";
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      for (let x = TS; x < W; x += TS) {
+        ctx.moveTo(x + 0.5, 0);
+        ctx.lineTo(x + 0.5, H);
+      }
+      for (let y = TS; y < H; y += TS) {
+        ctx.moveTo(0, y + 0.5);
+        ctx.lineTo(W, y + 0.5);
+      }
+      ctx.stroke();
     }
-    for (let y = TS; y < H; y += TS) {
-      ctx.moveTo(0, y + 0.5);
-      ctx.lineTo(W, y + 0.5);
+    if (edHover && !edRectStart) drawGhost(edHover);
+    if (edRectStart && edHover) {
+      const x0 = Math.min(edRectStart.x, edHover.x), x1 = Math.max(edRectStart.x, edHover.x);
+      const y0 = Math.min(edRectStart.y, edHover.y), y1 = Math.max(edRectStart.y, edHover.y);
+      ctx.fillStyle = "rgba(255,211,92,0.18)";
+      ctx.fillRect(x0 * TS, y0 * TS, (x1 - x0 + 1) * TS, (y1 - y0 + 1) * TS);
+      ctx.strokeStyle = "#ffd35c";
+      ctx.lineWidth = 2;
+      ctx.setLineDash([6, 4]);
+      ctx.strokeRect(x0 * TS + 1, y0 * TS + 1, (x1 - x0 + 1) * TS - 2, (y1 - y0 + 1) * TS - 2);
+      ctx.setLineDash([]);
     }
-    ctx.stroke();
     if (edHover) {
       ctx.strokeStyle = "#ffd35c";
       ctx.lineWidth = 2;
@@ -4258,34 +3272,90 @@
     }
   }
 
-  for (const [id, label] of TOOLS) {
-    const b = document.createElement("button");
-    b.type = "button";
-    b.textContent = label;
-    b.className = id === edTool ? "ed-btn selected" : "ed-btn";
-    b.addEventListener("click", () => {
-      edTool = id;
-      for (const other of edTools.children) other.classList.toggle("selected", other === b);
-      if (id === "text") edLabel.focus();
-      else b.blur();
-    });
-    edTools.appendChild(b);
+  for (const g of TOOL_GROUPS) {
+    const box = document.createElement("div");
+    box.className = "ed-group";
+    box.style.borderColor = g.color;
+    const lab = document.createElement("span");
+    lab.className = "ed-group-label";
+    lab.textContent = g.name;
+    lab.style.color = g.color;
+    box.appendChild(lab);
+    for (const [id, label, hint] of g.tools) {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.textContent = label;
+      b.title = hint;
+      b.className = id === edTool ? "ed-btn selected" : "ed-btn";
+      b.addEventListener("click", () => {
+        selectTool(id);
+        if (id === "text") edLabel.focus();
+        else b.blur();
+      });
+      edBtns.set(id, b);
+      box.appendChild(b);
+    }
+    edTools.appendChild(box);
   }
 
+  canvas.addEventListener("contextmenu", (e) => {
+    if (state === State.EDITOR) e.preventDefault();
+  });
   canvas.addEventListener("pointerdown", (e) => {
     if (state !== State.EDITOR || isAnyModalOpen()) return;
     e.preventDefault();
+    const cell = editorCell(e);
+    edLastCell = cell;
+    if (e.button === 2) {
+      edErasing = true;
+      edPainting = true;
+      edPushUndo();
+      paintAt(cell, false, ".");
+      return;
+    }
+    edErasing = false;
+    const tileTool = edTool.length === 1 && edTool !== "E";
+    if (e.shiftKey && tileTool) {
+      edRectStart = cell; // shift + drag fills a box
+      return;
+    }
+    edPushUndo();
     // dragging paints tiles; saws, platforms and text are placed one click at a time
-    edPainting = edTool.length === 1 && edTool !== "E";
-    paintAt(editorCell(e));
+    edPainting = tileTool;
+    paintAt(cell);
   });
   canvas.addEventListener("pointermove", (e) => {
     if (state !== State.EDITOR) return;
     edHover = editorCell(e);
-    if (edPainting && e.buttons & 1) paintAt(edHover);
+    edInfo.textContent = `${edHover.x}, ${edHover.y}`;
+    if (!edPainting || (edLastCell && edLastCell.x === edHover.x && edLastCell.y === edHover.y)) return;
+    edLastCell = edHover;
+    if (edErasing && e.buttons & 2) paintAt(edHover, false, ".");
+    else if (!edErasing && e.buttons & 1) paintAt(edHover);
+  });
+  canvas.addEventListener("pointerleave", () => {
+    edHover = null;
+    edInfo.textContent = "";
   });
   window.addEventListener("pointerup", () => {
+    if (state !== State.EDITOR) {
+      edPainting = false;
+      edRectStart = null;
+      return;
+    }
+    if (edRectStart && edHover) {
+      edPushUndo();
+      const x0 = Math.min(edRectStart.x, edHover.x), x1 = Math.max(edRectStart.x, edHover.x);
+      const y0 = Math.min(edRectStart.y, edHover.y), y1 = Math.max(edRectStart.y, edHover.y);
+      for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) paintAt({ x, y }, true);
+      saveCustomLevels();
+      showEditorLevel();
+    }
+    if (edPainting || edRectStart) edEndStroke();
+    edRectStart = null;
     edPainting = false;
+    edErasing = false;
+    edLastCell = null;
   });
 
   for (const input of [edName, edMessage, edLabel, edSelect]) {
@@ -4306,6 +3376,8 @@
   });
   edSelect.addEventListener("change", () => {
     edIndex = Number(edSelect.value);
+    edUndoStack = [];
+    edRedoStack = [];
     showEditorLevel();
     refreshEditorFields();
     edSelect.blur();
@@ -4313,6 +3385,8 @@
   document.getElementById("ed-new").addEventListener("click", () => {
     customLevels.push(newCustomLevel());
     edIndex = customLevels.length - 1;
+    edUndoStack = [];
+    edRedoStack = [];
     saveCustomLevels();
     showEditorLevel();
     refreshEditorFields();
@@ -4322,9 +3396,74 @@
     customLevels.splice(edIndex, 1);
     if (!customLevels.length) customLevels.push(newCustomLevel());
     edIndex = Math.max(0, edIndex - 1);
+    edUndoStack = [];
+    edRedoStack = [];
     saveCustomLevels();
     showEditorLevel();
     refreshEditorFields();
+  });
+  function addCustomLevel(def, msg) {
+    customLevels.push(def);
+    edIndex = customLevels.length - 1;
+    edUndoStack = [];
+    edRedoStack = [];
+    saveCustomLevels();
+    showEditorLevel();
+    refreshEditorFields();
+    edStatus.textContent = msg;
+  }
+  const edClick = (id, fn) =>
+    document.getElementById(id).addEventListener("click", (e) => {
+      fn();
+      e.currentTarget.blur();
+    });
+  edClick("ed-undo", edUndo);
+  edClick("ed-redo", edRedo);
+  edClick("ed-grid", () => {
+    edGrid = !edGrid;
+  });
+  edClick("ed-clear", () => {
+    if (!window.confirm("Clear everything in this level?")) return;
+    edPushUndo();
+    const fresh = newCustomLevel();
+    const d = customLevels[edIndex];
+    d.rows = fresh.rows;
+    d.items = [];
+    d.start = fresh.start;
+    saveCustomLevels();
+    showEditorLevel();
+    edStatus.textContent = "Cleared (Ctrl+Z to undo)";
+  });
+  edClick("ed-dup", () => {
+    const d = JSON.parse(JSON.stringify(customLevels[edIndex]));
+    d.name = `${d.name || "Level"} copy`;
+    addCustomLevel(d, "Duplicated");
+  });
+  edClick("ed-export", () => {
+    const code = JSON.stringify(customLevels[edIndex]);
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(code).then(
+        () => (edStatus.textContent = "Level code copied!"),
+        () => window.prompt("Copy this level code:", code)
+      );
+    } else {
+      window.prompt("Copy this level code:", code);
+    }
+  });
+  edClick("ed-import", () => {
+    const raw = window.prompt("Paste a level code here:");
+    if (!raw) return;
+    try {
+      const d = JSON.parse(raw.trim());
+      if (!Array.isArray(d.rows) || d.rows.length !== ROWS || d.rows.some((r) => typeof r !== "string" || r.length !== COLS)) throw new Error("rows");
+      const rows = d.rows.map((r) => r.split("").map((c) => (VALID_TILES.includes(c) ? c : ".")).join(""));
+      const items = (Array.isArray(d.items) ? d.items : []).filter((it) => it && typeof it.type === "string" && Number.isFinite(it.x) && Number.isFinite(it.y))
+        .map((it) => (it.type === "text" ? { type: "text", x: it.x, y: it.y, text: String(it.text || "").slice(0, 40) } : { type: it.type, x: it.x, y: it.y }));
+      const st = d.start && Number.isFinite(d.start.x) && Number.isFinite(d.start.y) ? { x: d.start.x, y: d.start.y } : { x: 2, y: 19 };
+      addCustomLevel({ name: String(d.name || "Imported").slice(0, 28), message: String(d.message || "").slice(0, 70), rows, start: st, items }, "Imported!");
+    } catch (_) {
+      edStatus.textContent = "That level code is not valid";
+    }
   });
   document.getElementById("ed-play").addEventListener("click", playCustomLevel);
   document.getElementById("ed-menu").addEventListener("click", closeEditor);
@@ -4338,17 +3477,13 @@
   // --------------------------------------------------------------------------
   const keys = new Set();
 
-  function restartActiveRun() {
-    if (runMode === "main") startMainRun();
-    else if (runMode === "extra") startRunFromOrder();
-    else playCustomLevel();
-  }
-
   function pressJump(bufTime = 0.12) {
     if (state === State.TITLE) {
-      openPlayPassGate("main");
-    } else if (state === State.END || state === State.GAMEOVER) {
-      restartActiveRun();
+      openPlayPassGate();
+    } else if (state === State.END) {
+      startRunFromOrder();
+    } else if (state === State.SCENE) {
+      advanceScene();
     } else {
       jumpBuf = Math.max(jumpBuf, bufTime);
     }
@@ -4359,33 +3494,31 @@
 
     if (state === State.EDITOR) {
       if (e.code === "Escape") closeEditor();
+      else if ((e.ctrlKey || e.metaKey) && e.code === "KeyZ") {
+        e.preventDefault();
+        if (e.shiftKey) edRedo();
+        else edUndo();
+      } else if ((e.ctrlKey || e.metaKey) && e.code === "KeyY") {
+        e.preventDefault();
+        edRedo();
+      } else if (e.code === "KeyG") edGrid = !edGrid;
+      else if (e.code === "KeyQ") cycleTool(-1);
+      else if (e.code === "KeyE") cycleTool(1);
       return;
     }
 
-    if (e.code === "KeyP" && (state === State.PLAY || state === State.DEAD || state === State.WON || state === State.BOSS) && !playPassOpen && !orderModalOpen && !settingsModalOpen && !musicModalOpen && !controlsModalOpen && !timerModalOpen && !livesModalOpen && !shiftModalOpen) {
+    if (e.code === "KeyP" && (state === State.PLAY || state === State.DEAD || state === State.WON || state === State.BOSS) && !playPassOpen && !orderModalOpen && !settingsModalOpen && !controlsModalOpen) {
       e.preventDefault();
       togglePause();
       return;
     }
 
-    if (shiftModalOpen) {
-      e.preventDefault();
-      if (e.code === "ArrowLeft" || e.code === "KeyA") shiftBy(-1);
-      else if (e.code === "ArrowRight" || e.code === "KeyD") shiftBy(1);
-      else if (e.code === "Enter") shiftGo();
-      else if (e.code === "Escape" || e.code === "KeyN") closeShiftModal();
-      return;
-    }
-
     if (isAnyModalOpen()) {
       if (e.code === "Escape") {
-        if (timerModalOpen) { closeTimerModal(); return; }
-        if (livesModalOpen) { closeLivesModal(); return; }
         if (isPaused) togglePause();
         else if (playPassOpen) closePlayPassGate();
         else if (orderModalOpen) closeOrderModal();
         else if (settingsModalOpen) closeSettings();
-        else if (musicModalOpen) closeMusicSettings();
         else if (controlsModalOpen) closeControls();
         else closeTuning();
       }
@@ -4410,21 +3543,17 @@
       return;
     }
 
-    if (state === State.TITLE || state === State.END || state === State.GAMEOVER) {
+    if (state === State.TITLE || state === State.END) {
       if (e.code === "Enter") {
-        if (state === State.TITLE) openPlayPassGate("main");
-        else restartActiveRun();
-      } else if (e.code === "Escape" && (state === State.END || state === State.GAMEOVER)) {
-        state = State.TITLE;
-        syncMenuChrome();
+        if (state === State.TITLE) openPlayPassGate();
+        else startRunFromOrder();
       }
-    } else if (state === State.BOSS) {
-      if (e.code === "KeyR") {
-        startBoss(1);
-      } else if (e.code === "KeyN") {
-        openShiftModal();
+    } else if (state === State.SCENE || state === State.BOSS) {
+      if (e.code === "Enter" && state === State.SCENE) {
+        advanceScene();
+      } else if (e.code === "KeyR" && state === State.BOSS) {
+        startBoss(boss.num);
       } else if (e.code === "Escape") {
-        boss = null;
         state = State.TITLE;
         syncMenuChrome();
       }
@@ -4433,8 +3562,7 @@
         loadLevel(levelIdx, true);
         beginPlay();
       } else if (e.code === "KeyN") {
-        if (levelIdx === -1) nextLevel();
-        else openShiftModal();
+        nextLevel();
       } else if (e.code === "Escape") {
         state = State.TITLE;
         syncMenuChrome();
@@ -4456,8 +3584,19 @@
   function isSolid(cx, cy) {
     if (cx < 0 || cx >= COLS || cy < 0) return true;
     if (cy >= ROWS) return false;
-    const c = grid[cy][cx];
-    return c === "#" || c === "f";
+    return SOLID_TILES.includes(grid[cy][cx]);
+  }
+
+  function sampleUnder() {
+    const cy = Math.floor((pos.y + 2.0) / TS);
+    if (cy < 0 || cy >= ROWS) return ".";
+    for (const ox of [0, -PW / 2 + 3, PW / 2 - 3]) {
+      const cx = Math.floor((pos.x + ox) / TS);
+      if (cx < 0 || cx >= COLS) continue;
+      const c = grid[cy][cx];
+      if ("#fi<>-".includes(c)) return c;
+    }
+    return ".";
   }
 
   function resolveX() {
@@ -4500,18 +3639,34 @@
       }
     }
 
+    // one-way blocks: land on them from above, jump up through them, hold Down to drop
+    if (vel.y >= 0.0 && !(keys.has("ArrowDown") || keys.has("KeyS"))) {
+      for (let cy = Math.max(0, t); cy <= Math.min(ROWS - 1, b); cy++) {
+        for (let cx = Math.max(0, l); cx <= Math.min(COLS - 1, r); cx++) {
+          if (grid[cy][cx] !== "-") continue;
+          const top = cy * TS;
+          if (prevY <= top + 2.0 && pos.y >= top) {
+            pos.y = top;
+            vel.y = 0.0;
+            onGround = true;
+            return;
+          }
+        }
+      }
+    }
+
     if (vel.y >= 0.0) {
       const pL = pos.x - PW / 2.0 + 2.0;
       const pR = pos.x + PW / 2.0 - 2.0;
       for (const e of ents) {
-        if (e.type !== "plat" && e.type !== "crusher") continue;
+        if (e.type !== "plat") continue;
         if (pR > e.x && pL < e.x + e.w) {
-          const prevPlatY = e.y - (e.dy || 0);
+          const prevPlatY = e.y - e.dy;
           if (prevY <= prevPlatY + 6.0 && pos.y >= e.y) {
             pos.y = e.y;
             vel.y = 0.0;
             onGround = true;
-            standingPlat = e.type === "plat" ? e : null;
+            standingPlat = e;
             return;
           }
         }
@@ -4534,6 +3689,34 @@
         if (e.axis === "x") e.x = next;
         else e.y = next;
         e.rot += dt * 13.0 * (e.dir || 1);
+      } else if (e.type === "shooter") {
+        if (!e.shots) e.shots = [];
+        e.cd -= dt;
+        const dx = e.dir === "l" ? -1 : e.dir === "r" ? 1 : 0;
+        if (e.cd <= 0) {
+          e.cd = e.period;
+          const fire = e.kind === "fire";
+          const sh = {
+            fire, r: fire ? 11 : 14, spin: 0, seed: Math.random() * 10,
+            x: e.x + dx * TS * 0.6, y: e.y + (dx ? 0 : TS * 0.6),
+            vx: dx * 270, vy: 0, grav: dx ? 0 : 1100,
+          };
+          e.shots.push(sh);
+          fxBurst(sh.x, sh.y, 8, fire ? ["#ff7a1a", "#ffd24a"] : ["#b8aec8", "#ff8a2a"], 140, 0.35, 2.5, 0);
+          if (state === State.PLAY) playSfx("vanish");
+        }
+        for (let i = e.shots.length - 1; i >= 0; i--) {
+          const sh = e.shots[i];
+          sh.vy = Math.min(sh.vy + sh.grav * dt, 640);
+          sh.x += sh.vx * dt;
+          sh.y += sh.vy * dt;
+          sh.spin += dt * 8;
+          emitShotFx(sh, sh.vx, sh.vy, dt);
+          if (isSolid(Math.floor(sh.x / TS), Math.floor(sh.y / TS)) || sh.y > H + 40 || sh.x < -40 || sh.x > W + 40) {
+            shotImpact(sh);
+            e.shots.splice(i, 1);
+          }
+        }
       } else if (e.type === "plat") {
         const dist = Math.hypot(e.x1 - e.x0, e.y1 - e.y0);
         if (dist > 0.1) {
@@ -4553,69 +3736,6 @@
           e.dx = e.x - oldX;
           e.dy = e.y - oldY;
         }
-      } else if (e.type === "pendulum") {
-        e.ang = e.maxA * Math.sin(clock * e.speed + e.phase);
-        e.x = e.ax + Math.sin(e.ang) * e.len;
-        e.y = e.ay + Math.cos(e.ang) * e.len;
-      } else if (e.type === "geyser") {
-        const cyc = (clock + e.phase) % e.period;
-        if (cyc < e.activeDur) {
-          e.state = "active";
-          e.warn = 0;
-          const ramp = Math.min(1, cyc / 0.12, (e.activeDur - cyc) / 0.12);
-          e.curH = e.maxH * clamp(ramp, 0, 1);
-        } else if (cyc >= e.period - 0.85) {
-          e.state = "warn";
-          e.warn = (cyc - (e.period - 0.85)) / 0.85;
-          e.curH = 0;
-        } else {
-          e.state = "idle";
-          e.warn = 0;
-          e.curH = 0;
-        }
-      } else if (e.type === "laser") {
-        const cyc = (clock + e.phase) % e.period;
-        if (cyc < e.activeDur) {
-          e.state = "active";
-          e.warn = 0;
-        } else if (cyc >= e.period - 0.85) {
-          e.state = "warn";
-          e.warn = (cyc - (e.period - 0.85)) / 0.85;
-        } else {
-          e.state = "idle";
-          e.warn = 0;
-        }
-      } else if (e.type === "wisps") {
-        e.ang = e.phase + clock * e.speed;
-      } else if (e.type === "crusher") {
-        const oldY = e.y;
-        const cyc = (clock + e.phase) % e.period;
-        const warnT = 0.55;
-        const slamT = 0.22;
-        const waitT = 0.45;
-        if (cyc < warnT) {
-          e.y = e.y0;
-          e.warn = cyc / warnT;
-          e.slammed = false;
-        } else if (cyc < warnT + slamT) {
-          const k = (cyc - warnT) / slamT;
-          e.y = lerp(e.y0, e.y1, k * k);
-          e.warn = 0;
-        } else if (cyc < warnT + slamT + waitT) {
-          e.y = e.y1;
-          e.warn = 0;
-          if (!e.slammed) {
-            e.slammed = true;
-            shake = Math.max(shake, 3.5);
-            burst({ x: e.x + e.w * 0.5, y: e.y1 + e.h }, 8, [[0.85, 0.72, 0.95], [1.0, 0.5, 0.3]], 120, 300, 0.35, 3.5);
-          }
-        } else {
-          const riseT = Math.max(0.1, e.period - (warnT + slamT + waitT));
-          const k = (cyc - (warnT + slamT + waitT)) / riseT;
-          e.y = lerp(e.y1, e.y0, k);
-          e.warn = 0;
-        }
-        e.dy = e.y - oldY;
       }
     }
   }
@@ -4687,31 +3807,27 @@
       pos.x += standingPlat.dx;
       pos.y += standingPlat.dy;
     }
+    const onIce = onGround && underTile === "i";
+    if (onGround && !standingPlat && (underTile === "<" || underTile === ">")) {
+      pos.x += (underTile === ">" ? BELT_SPEED : -BELT_SPEED) * dt;
+    }
 
     let dir = 0.0;
     if (keys.has("ArrowLeft") || keys.has("KeyA")) dir -= 1.0;
     if (keys.has("ArrowRight") || keys.has("KeyD")) dir += 1.0;
     if (dir === 0.0 && gEnabled && gHand) {
-      // Look ahead along the hand's velocity to cancel camera + inference delay.
-      const lead = gAge < 0.08 ? clamp(gVx * GESTURE_LEAD, -0.03, 0.03) : 0.0;
-      const off = gX + lead - gCenter;
+      const off = gX - gCenter;
       const mag = Math.abs(off);
-      // Hysteresis: easier to keep moving than to start, so the zone edge doesn't flicker.
-      const thr = gMoving ? gDeadzone * 0.8 : gDeadzone;
-      if (mag > thr) {
-        gMoving = true;
+      if (mag > gDeadzone) {
         const norm = clamp((mag - gDeadzone) / GESTURE_RAMP, 0.0, 1.0);
-        dir = Math.sign(off) * (0.75 + 0.25 * norm);
-      } else {
-        gMoving = false;
+        dir = Math.sign(off) * (0.55 + 0.45 * norm);
       }
-    } else {
-      gMoving = false;
     }
 
     if (dir !== 0.0) face = dir > 0.0 ? 1 : -1;
     let acc = onGround ? ACC_G : ACC_A;
     if (dir === 0.0) acc = onGround ? FRIC_G : FRIC_A;
+    if (onIce) acc = dir === 0.0 ? ICE_FRIC : ICE_ACC;
     vel.x = moveToward(vel.x, dir * RUN * speedMul, acc * speedMul * dt);
 
     jumpBuf -= dt;
@@ -4730,17 +3846,6 @@
       burst(pos, 6, [[0.35, 0.9, 1.0, 0.8]], 75.0, 100.0, 0.3, 3.2);
     }
     vel.y = Math.min(vel.y + GRAV * dt, MAX_FALL);
-
-    // Arcane wind updraft columns gently lift the hero
-    const playerBox = { x: pos.x - PW * 0.4, y: pos.y - PH, w: PW * 0.8, h: PH };
-    for (const e of ents) {
-      if (e.type !== "updraft") continue;
-      if (rectsIntersect(playerBox, { x: e.x + 4, y: e.y - e.h, w: e.w - 8, h: e.h })) {
-        vel.y = moveToward(vel.y, -310.0, 2750.0 * dt);
-        onGround = false;
-        coyote = Math.max(coyote, 0.08);
-      }
-    }
 
     const wasGround = onGround;
     const impact = vel.y;
@@ -4768,6 +3873,10 @@
         burst(pos, 1, [[0.55, 0.85, 1.0, 0.45]], 35.0, 20.0, 0.25, 2.5);
       }
     }
+    if (onIce && Math.abs(vel.x) > 100 && Math.random() < dt * 20) {
+      burst(pos, 1, [[0.8, 0.95, 1.0, 0.8]], 40.0, 30.0, 0.35, 2.6);
+    }
+    underTile = onGround && !standingPlat ? sampleUnder() : ".";
     if (pos.y > H + 40.0) {
       die("Fell into the abyss!");
     }
@@ -4781,20 +3890,6 @@
     const nx = clamp(cx, r.x, r.x + r.w);
     const ny = clamp(cy, r.y, r.y + r.h);
     return Math.hypot(nx - cx, ny - cy) < rad;
-  }
-
-  function segmentHitsRect(x1, y1, x2, y2, r, pad = 0) {
-    const minX = r.x - pad;
-    const maxX = r.x + r.w + pad;
-    const minY = r.y - pad;
-    const maxY = r.y + r.h + pad;
-    for (let i = 0; i <= 12; i++) {
-      const t = i / 12;
-      const sx = lerp(x1, x2, t);
-      const sy = lerp(y1, y2, t);
-      if (sx >= minX && sx <= maxX && sy >= minY && sy <= maxY) return true;
-    }
-    return false;
   }
 
   function checkHazards() {
@@ -4824,13 +3919,6 @@
             die("Melted in molten lava!");
             return;
           }
-        } else if (c === "C") {
-          if ((!checkpoint || checkpoint.x !== cx || checkpoint.y !== cy) && rectsIntersect(pr, { x: px + 4, y: py + 4, w: 24, h: 28 })) {
-            checkpoint = { x: cx, y: cy };
-            checkpointToastT = 1.8;
-            playSfx("respawn");
-            burst({ x: px + 16, y: py + 14 }, 18, [[0.35, 0.95, 1.0], [1.0, 0.88, 0.38]], 160, 120, 0.6, 4.0);
-          }
         } else if (c === "E") {
           if (rectsIntersect(pr, { x: px + 5, y: py + 2, w: 22, h: 30 })) {
             win({ x: px + 16, y: py + 16 });
@@ -4857,35 +3945,12 @@
           die("Sliced by a sawblade!");
           return;
         }
-      } else if (e.type === "pendulum") {
-        if (circleHitsRect(e.x, e.y, e.r - 4, pr)) {
-          die("Smashed by an inferno mace!");
-          return;
-        }
-      } else if (e.type === "geyser" && e.state === "active" && e.curH > 8) {
-        if (rectsIntersect(pr, { x: e.x + 5, y: e.y - e.curH + 6, w: e.w - 10, h: e.curH - 6 })) {
-          die("Scorched by a magma geyser!");
-          return;
-        }
-      } else if (e.type === "laser" && e.state === "active") {
-        if (segmentHitsRect(e.x1, e.y1, e.x2, e.y2, pr, 5)) {
-          die("Vaporized by an arcane beam!");
-          return;
-        }
-      } else if (e.type === "wisps") {
-        for (let k = 0; k < e.count; k++) {
-          const a = e.ang + (k * Math.PI * 2) / e.count;
-          const ox = e.cx + Math.cos(a) * e.radius;
-          const oy = e.cy + Math.sin(a) * e.radius;
-          if (circleHitsRect(ox, oy, 9.5, pr)) {
-            die("Burned by an orbiting wisp!");
+      } else if (e.type === "shooter" && e.shots) {
+        for (const sh of e.shots) {
+          if (circleHitsRect(sh.x, sh.y, sh.r - 3, pr)) {
+            die(sh.fire ? "Burned by a fireball!" : "Crushed by a falling rock!");
             return;
           }
-        }
-      } else if (e.type === "crusher") {
-        if (rectsIntersect(pr, { x: e.x + 3, y: e.y + e.h - 10, w: e.w - 6, h: 12 })) {
-          die("Crushed by a rune stone!");
-          return;
         }
       }
     }
@@ -4896,14 +3961,9 @@
     state = State.DEAD;
     stateT = 0.0;
     deaths += 1;
-    if (maxLives > 0) {
-      livesLeft = Math.max(0, livesLeft - 1);
-    }
     shake = 14.0;
     flash = 0.35;
-    taunt = (maxLives > 0 && livesLeft === 0)
-      ? "Out of lives!"
-      : (msg !== "" ? msg : taunts[Math.floor(Math.random() * taunts.length)]);
+    taunt = msg !== "" ? msg : taunts[Math.floor(Math.random() * taunts.length)];
     burst(
       { x: pos.x, y: pos.y - PH * 0.5 },
       52,
@@ -4987,10 +4047,6 @@
     { top: [0.09, 0.04, 0.16], mid: [0.16, 0.05, 0.18], bot: [0.30, 0.06, 0.14], trim: [0.88, 0.28, 0.65], spire: [0.06, 0.02, 0.11] },
     { top: [0.12, 0.04, 0.14], mid: [0.22, 0.06, 0.14], bot: [0.38, 0.09, 0.09], trim: [1.0, 0.42, 0.25], spire: [0.08, 0.02, 0.09] },
     { top: [0.07, 0.05, 0.18], mid: [0.14, 0.07, 0.24], bot: [0.26, 0.08, 0.20], trim: [0.68, 0.42, 1.0], spire: [0.05, 0.03, 0.12] },
-    { top: [0.03, 0.09, 0.14], mid: [0.06, 0.17, 0.22], bot: [0.10, 0.25, 0.24], trim: [0.25, 0.92, 0.82], spire: [0.02, 0.06, 0.09], ornate: true, moon: [0.35, 0.95, 0.85] },
-    { top: [0.13, 0.05, 0.06], mid: [0.24, 0.09, 0.06], bot: [0.38, 0.14, 0.05], trim: [1.0, 0.62, 0.22], spire: [0.08, 0.03, 0.04], ornate: true, moon: [1.0, 0.55, 0.18] },
-    { top: [0.05, 0.04, 0.16], mid: [0.11, 0.07, 0.28], bot: [0.20, 0.09, 0.34], trim: [0.58, 0.68, 1.0], spire: [0.04, 0.02, 0.11], ornate: true, moon: [0.62, 0.72, 1.0] },
-    { top: [0.10, 0.02, 0.06], mid: [0.20, 0.03, 0.09], bot: [0.34, 0.05, 0.10], trim: [1.0, 0.32, 0.36], spire: [0.06, 0.01, 0.04], ornate: true, moon: [1.0, 0.28, 0.32] },
   ];
 
   function resetTf() {
@@ -5025,91 +4081,52 @@
   blockLayer.height = H;
   const blockCtx = blockLayer.getContext("2d");
   let blocksDirty = true;
-  let dynTiles = [];
-
-  const doorGlowSprite = (() => {
-    const c = document.createElement("canvas");
-    c.width = 96;
-    c.height = 96;
-    const gctx = c.getContext("2d");
-    const grad = gctx.createRadialGradient(48, 48, 4, 48, 48, 44);
-    grad.addColorStop(0, rgba(1.0, 0.85, 0.35, 0.45));
-    grad.addColorStop(1, rgba(1.0, 0.6, 0.15, 0));
-    gctx.fillStyle = grad;
-    gctx.beginPath();
-    gctx.arc(48, 48, 44, 0, Math.PI * 2);
-    gctx.fill();
-    return c;
-  })();
 
   function paintBackdrop(pal) {
     const c = document.createElement("canvas");
     c.width = W + PAD * 2;
     c.height = H + PAD * 2;
-    const bctx = c.getContext("2d", { alpha: false });
-    bctx.translate(PAD, PAD);
-    const grad = bctx.createLinearGradient(0, -20, 0, H + 20);
+    const ctx = c.getContext("2d");
+    ctx.translate(PAD, PAD);
+    const grad = ctx.createLinearGradient(0, -20, 0, H + 20);
     grad.addColorStop(0, rgba(pal.top[0], pal.top[1], pal.top[2]));
     grad.addColorStop(0.55, rgba(pal.mid[0], pal.mid[1], pal.mid[2]));
     grad.addColorStop(1, rgba(pal.bot[0], pal.bot[1], pal.bot[2]));
-    bctx.fillStyle = grad;
-    bctx.fillRect(-20, -20, W + 40, H + 40);
+    ctx.fillStyle = grad;
+    ctx.fillRect(-20, -20, W + 40, H + 40);
 
-    const moonX = pal.ornate ? W * 0.5 : W * 0.78;
-    const moonY = pal.ornate ? 190 : 148;
-    const mCol = pal.moon || [1.0, 0.45, 0.35];
-    const moonGlow = bctx.createRadialGradient(moonX, moonY, 18, moonX, moonY, pal.ornate ? 240 : 170);
-    moonGlow.addColorStop(0, rgba(mCol[0], mCol[1], mCol[2], pal.ornate ? 0.30 : 0.24));
-    moonGlow.addColorStop(0.5, rgba(mCol[0] * 0.7, mCol[1] * 0.4, mCol[2] * 0.7, 0.10));
+    const moonX = W * 0.78;
+    const moonY = 148;
+    const moonGlow = ctx.createRadialGradient(moonX, moonY, 18, moonX, moonY, 170);
+    moonGlow.addColorStop(0, rgba(1.0, 0.35, 0.28, 0.24));
+    moonGlow.addColorStop(0.5, rgba(0.8, 0.18, 0.35, 0.08));
     moonGlow.addColorStop(1, rgba(0, 0, 0, 0));
-    bctx.fillStyle = moonGlow;
-    bctx.beginPath();
-    bctx.arc(moonX, moonY, pal.ornate ? 240 : 170, 0, Math.PI * 2);
-    bctx.fill();
+    ctx.fillStyle = moonGlow;
+    ctx.beginPath();
+    ctx.arc(moonX, moonY, 170, 0, Math.PI * 2);
+    ctx.fill();
 
-    bctx.fillStyle = rgba(mCol[0], mCol[1], mCol[2], pal.ornate ? 0.26 : 0.22);
-    bctx.beginPath();
-    bctx.arc(moonX, moonY, pal.ornate ? 64 : 44, 0, Math.PI * 2);
-    bctx.fill();
+    ctx.fillStyle = rgba(1.0, 0.45, 0.35, 0.22);
+    ctx.beginPath();
+    ctx.arc(moonX, moonY, 44, 0, Math.PI * 2);
+    ctx.fill();
 
-    if (pal.ornate) {
-      bctx.strokeStyle = rgba(mCol[0], mCol[1], mCol[2], 0.18);
-      bctx.lineWidth = 2;
-      bctx.beginPath();
-      bctx.arc(moonX, moonY, 84, 0, Math.PI * 2);
-      bctx.stroke();
-      bctx.beginPath();
-      bctx.arc(moonX, moonY, 108, 0, Math.PI * 2);
-      bctx.stroke();
-
-      for (let i = 0; i < 6; i++) {
-        const px = 110 + i * 212;
-        bctx.fillStyle = rgba(pal.spire[0], pal.spire[1], pal.spire[2], 0.55);
-        bctx.fillRect(px - 22, 60, 44, H - 60);
-        bctx.strokeStyle = rgba(pal.trim[0], pal.trim[1], pal.trim[2], 0.14);
-        bctx.lineWidth = 2;
-        bctx.strokeRect(px - 14, 80, 28, H - 100);
-        bctx.fillStyle = rgba(mCol[0], mCol[1], mCol[2], 0.15);
-        bctx.fillRect(px - 4, 140, 8, 90);
-      }
-    }
-
-    bctx.fillStyle = rgba(pal.spire[0], pal.spire[1], pal.spire[2], 0.52);
+    ctx.fillStyle = rgba(pal.spire[0], pal.spire[1], pal.spire[2], 0.52);
     for (let i = 0; i < 14; i++) {
       const x = i * 96 - 12;
       const hh = 150 + ((i * 67) % 190);
-      bctx.fillRect(x, H - hh, 68, hh);
-      bctx.beginPath();
-      bctx.moveTo(x + 12, H - hh);
-      bctx.lineTo(x + 34, H - hh - 42);
-      bctx.lineTo(x + 56, H - hh);
-      bctx.closePath();
-      bctx.fill();
+      ctx.fillRect(x, H - hh, 68, hh);
+      ctx.beginPath();
+      ctx.moveTo(x + 12, H - hh);
+      ctx.lineTo(x + 34, H - hh - 42);
+      ctx.lineTo(x + 56, H - hh);
+      ctx.closePath();
+      ctx.fill();
 
       if (i % 2 === 0) {
-        bctx.fillStyle = rgba(1.0, 0.55, 0.25, 0.16);
-        bctx.fillRect(x + 29, H - hh + 28, 10, 22);
-        bctx.fillStyle = rgba(pal.spire[0], pal.spire[1], pal.spire[2], 0.52);
+        ctx.fillStyle = rgba(1.0, 0.55, 0.25, 0.16);
+        ctx.fillRect(x + 29, H - hh + 28, 10, 22);
+        ctx.fillStyle = rgba(pal.spire[0], pal.spire[1], pal.spire[2], 0.52);
       }
     }
     return c;
@@ -5138,39 +4155,38 @@
   function solidVis(x, y) {
     if (x < 0 || x >= COLS || y < 0) return true;
     if (y >= ROWS) return false;
-    const c = grid[y][x];
-    return c === "#" || c === "f";
+    return SOLID_TILES.includes(grid[y][x]);
   }
 
-  function drawBlock(bctx, px, py, x, y) {
+  function drawBlock(ctx, px, py, x, y) {
     const pal = level ? PALETTES[level.palette % PALETTES.length] : PALETTES[0];
-    bctx.fillStyle = rgba(0.16, 0.11, 0.25);
-    bctx.fillRect(px, py, TS, TS);
+    ctx.fillStyle = rgba(0.16, 0.11, 0.25);
+    ctx.fillRect(px, py, TS, TS);
 
-    bctx.fillStyle = rgba(0.22, 0.15, 0.33, 0.65);
-    bctx.fillRect(px + 1, py + 1, TS - 2, TS - 2);
+    ctx.fillStyle = rgba(0.22, 0.15, 0.33, 0.65);
+    ctx.fillRect(px + 1, py + 1, TS - 2, TS - 2);
 
-    bctx.strokeStyle = rgba(0.09, 0.06, 0.15);
-    bctx.lineWidth = 1.0;
-    bctx.beginPath();
-    bctx.moveTo(px, py + 15.5);
-    bctx.lineTo(px + TS, py + 15.5);
+    ctx.strokeStyle = rgba(0.09, 0.06, 0.15);
+    ctx.lineWidth = 1.0;
+    ctx.beginPath();
+    ctx.moveTo(px, py + 15.5);
+    ctx.lineTo(px + TS, py + 15.5);
     const vx = y % 2 === 0 ? 8.0 : 24.0;
-    bctx.moveTo(px + vx, py);
-    bctx.lineTo(px + vx, py + 15.5);
-    bctx.moveTo(px + TS - vx, py + 15.5);
-    bctx.lineTo(px + TS - vx, py + TS);
-    bctx.stroke();
+    ctx.moveTo(px + vx, py);
+    ctx.lineTo(px + vx, py + 15.5);
+    ctx.moveTo(px + TS - vx, py + 15.5);
+    ctx.lineTo(px + TS - vx, py + TS);
+    ctx.stroke();
 
     if (!solidVis(x, y - 1)) {
-      bctx.fillStyle = rgba(pal.trim[0], pal.trim[1], pal.trim[2], 0.92);
-      bctx.fillRect(px, py, TS, 4);
-      bctx.fillStyle = rgba(pal.trim[0] * 0.6, pal.trim[1] * 0.6, pal.trim[2] * 0.6, 0.8);
-      bctx.fillRect(px, py + 4, TS, 2);
+      ctx.fillStyle = rgba(pal.trim[0], pal.trim[1], pal.trim[2], 0.92);
+      ctx.fillRect(px, py, TS, 4);
+      ctx.fillStyle = rgba(pal.trim[0] * 0.6, pal.trim[1] * 0.6, pal.trim[2] * 0.6, 0.8);
+      ctx.fillRect(px, py + 4, TS, 2);
     }
     if (!solidVis(x, y + 1)) {
-      bctx.fillStyle = rgba(0.07, 0.04, 0.12);
-      bctx.fillRect(px, py + TS - 3, TS, 3);
+      ctx.fillStyle = rgba(0.07, 0.04, 0.12);
+      ctx.fillRect(px, py + TS - 3, TS, 3);
     }
   }
 
@@ -5289,8 +4305,13 @@
 
   function drawDoor(px, py) {
     const pulse = 0.5 + 0.5 * Math.sin(clock * 3.5);
-    const glowRad = 36 + pulse * 6;
-    ctx.drawImage(doorGlowSprite, px + 16 - glowRad, py + 16 - glowRad, glowRad * 2, glowRad * 2);
+    const glow = ctx.createRadialGradient(px + 16, py + 16, 4, px + 16, py + 16, 34 + pulse * 6);
+    glow.addColorStop(0, rgba(1.0, 0.85, 0.35, 0.42));
+    glow.addColorStop(1, rgba(1.0, 0.6, 0.15, 0));
+    ctx.fillStyle = glow;
+    ctx.beginPath();
+    ctx.arc(px + 16, py + 16, 36 + pulse * 6, 0, Math.PI * 2);
+    ctx.fill();
 
     ctx.fillStyle = rgba(0.32, 0.19, 0.14);
     ctx.beginPath();
@@ -5425,273 +4446,138 @@
     ctx.stroke();
   }
 
-  function drawCheckpoint(px, py, cx, cy) {
-    const active = checkpoint && checkpoint.x === cx && checkpoint.y === cy;
-    const pulse = 0.5 + 0.5 * Math.sin(clock * 5.0);
-    ctx.fillStyle = rgba(0.24, 0.20, 0.34);
-    ctx.fillRect(px + 9, py + 20, 14, 12);
-    ctx.fillStyle = rgba(0.38, 0.34, 0.52);
-    ctx.fillRect(px + 6, py + 17, 20, 5);
-
-    const flameCol = active ? [0.35, 0.95, 1.0] : [1.0, 0.58, 0.22];
-    const glowRad = active ? 26 + pulse * 5 : 15 + pulse * 3;
-    const grad = ctx.createRadialGradient(px + 16, py + 12, 2, px + 16, py + 12, glowRad);
-    grad.addColorStop(0, rgba(flameCol[0], flameCol[1], flameCol[2], active ? 0.55 : 0.32));
-    grad.addColorStop(1, rgba(flameCol[0], flameCol[1], flameCol[2], 0));
-    ctx.fillStyle = grad;
-    ctx.beginPath();
-    ctx.arc(px + 16, py + 12, glowRad, 0, Math.PI * 2);
-    ctx.fill();
-
-    ctx.fillStyle = rgba(flameCol[0], flameCol[1], flameCol[2], 0.95);
-    ctx.beginPath();
-    ctx.moveTo(px + 10, py + 17);
-    ctx.quadraticCurveTo(px + 11, py + 4 - pulse * 4, px + 16, py + 2 - pulse * 5);
-    ctx.quadraticCurveTo(px + 21, py + 4 - pulse * 4, px + 22, py + 17);
-    ctx.closePath();
-    ctx.fill();
-
-    ctx.fillStyle = rgba(1, 0.98, 0.85, 0.9);
-    ctx.beginPath();
-    ctx.arc(px + 16, py + 12, active ? 4 : 2.5, 0, Math.PI * 2);
-    ctx.fill();
-  }
-
-  function drawPendulum(e) {
-    const links = 8;
-    ctx.strokeStyle = rgba(0.18, 0.14, 0.24);
-    ctx.lineWidth = 4;
-    ctx.beginPath();
-    ctx.moveTo(e.ax, e.ay);
-    ctx.lineTo(e.x, e.y);
-    ctx.stroke();
-
-    for (let i = 0; i <= links; i++) {
-      const t = i / links;
-      const lx = lerp(e.ax, e.x, t);
-      const ly = lerp(e.ay, e.y, t);
-      ctx.fillStyle = i % 2 === 0 ? rgba(0.75, 0.78, 0.88) : rgba(1.0, 0.45, 0.25);
-      ctx.beginPath();
-      ctx.arc(lx, ly, i === 0 ? 6 : 3.2, 0, Math.PI * 2);
-      ctx.fill();
+  function drawIce(c, px, py, x, y) {
+    const g = c.createLinearGradient(px, py, px + TS, py + TS);
+    g.addColorStop(0, "#c9f1ff");
+    g.addColorStop(0.5, "#7fd0f0");
+    g.addColorStop(1, "#4a9fd6");
+    c.fillStyle = g;
+    c.fillRect(px, py, TS, TS);
+    c.fillStyle = "rgba(255,255,255,0.18)";
+    c.fillRect(px + 3, py + 3, TS - 6, TS - 6);
+    c.strokeStyle = "rgba(255,255,255,0.6)";
+    c.lineWidth = 1.5;
+    c.beginPath();
+    c.moveTo(px + 4, py + TS - 6);
+    c.lineTo(px + 14, py + 8);
+    c.moveTo(px + 15, py + TS - 4);
+    c.lineTo(px + 26, py + 10);
+    c.stroke();
+    c.strokeStyle = "rgba(40,110,170,0.4)";
+    c.lineWidth = 1;
+    c.strokeRect(px + 0.5, py + 0.5, TS - 1, TS - 1);
+    if (!solidVis(x, y - 1)) {
+      c.fillStyle = "#f4fdff";
+      c.fillRect(px, py, TS, 4);
     }
-
-    ctx.fillStyle = rgba(1.0, 0.28, 0.22, 0.22);
-    ctx.beginPath();
-    ctx.arc(e.x, e.y, e.r + 7, 0, Math.PI * 2);
-    ctx.fill();
-
-    const spikes = 10;
-    ctx.fillStyle = rgba(0.92, 0.94, 1.0);
-    ctx.beginPath();
-    for (let i = 0; i < spikes * 2; i++) {
-      const a = e.ang + (i * Math.PI) / spikes;
-      const rr = i % 2 === 0 ? e.r + 3 : e.r - 4;
-      const sx = e.x + Math.cos(a) * rr;
-      const sy = e.y + Math.sin(a) * rr;
-      if (i === 0) ctx.moveTo(sx, sy);
-      else ctx.lineTo(sx, sy);
-    }
-    ctx.closePath();
-    ctx.fill();
-
-    ctx.fillStyle = rgba(0.24, 0.14, 0.24);
-    ctx.beginPath();
-    ctx.arc(e.x, e.y, e.r - 5, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = rgba(1.0, 0.45, 0.18);
-    ctx.beginPath();
-    ctx.arc(e.x, e.y, 5.5, 0, Math.PI * 2);
-    ctx.fill();
-  }
-
-  function drawGeyser(e) {
-    ctx.fillStyle = rgba(0.18, 0.12, 0.22);
-    ctx.fillRect(e.x + 2, e.y - 8, e.w - 4, 8);
-    ctx.fillStyle = e.state === "active"
-      ? rgba(1.0, 0.85, 0.3)
-      : e.state === "warn"
-      ? rgba(1.0, 0.5, 0.15, 0.5 + 0.5 * Math.sin(clock * 24))
-      : rgba(0.65, 0.22, 0.12, 0.6);
-    ctx.fillRect(e.x + 5, e.y - 7, e.w - 10, 4);
-
-    if (e.state === "warn") {
-      for (let i = 0; i < 4; i++) {
-        const k = (clock * 3.5 + i * 0.25) % 1;
-        ctx.fillStyle = rgba(1.0, 0.72, 0.22, (1 - k) * e.warn);
-        ctx.beginPath();
-        ctx.arc(e.x + 8 + ((i * 7) % 18), e.y - 10 - k * 28, 3.2 * (1 - k * 0.5), 0, Math.PI * 2);
-        ctx.fill();
+    if (!solidVis(x, y + 1)) {
+      c.fillStyle = "#e6f9ff";
+      for (let k = 0; k < 3; k++) {
+        c.beginPath();
+        c.moveTo(px + 3 + k * 10, py + TS);
+        c.lineTo(px + 9 + k * 10, py + TS);
+        c.lineTo(px + 6 + k * 10, py + TS + 6 + ((x * 3 + k * 5) % 5));
+        c.closePath();
+        c.fill();
       }
-    } else if (e.state === "active" && e.curH > 4) {
-      const topY = e.y - e.curH;
-      const g = ctx.createLinearGradient(e.x, topY, e.x + e.w, topY);
-      g.addColorStop(0, "rgba(255,80,20,0.2)");
-      g.addColorStop(0.5, "rgba(255,190,60,0.92)");
-      g.addColorStop(1, "rgba(255,80,20,0.2)");
-      ctx.fillStyle = g;
-      ctx.fillRect(e.x + 4, topY, e.w - 8, e.curH);
-      ctx.fillStyle = "rgba(255,245,190,0.85)";
-      const wobble = Math.sin(clock * 26) * 2.5;
-      ctx.fillRect(e.x + 11 + wobble, topY + 4, 10, Math.max(0, e.curH - 8));
     }
   }
 
-  function drawLaser(e) {
-    if (e.state === "warn") {
-      ctx.save();
-      ctx.strokeStyle = rgba(1.0, 0.35, 0.35, 0.45 + 0.45 * Math.sin(clock * 24));
-      ctx.lineWidth = 2;
-      ctx.setLineDash([6, 6]);
-      ctx.beginPath();
-      ctx.moveTo(e.x1, e.y1);
-      ctx.lineTo(e.x2, e.y2);
-      ctx.stroke();
-      ctx.restore();
-    } else if (e.state === "active") {
-      ctx.save();
-      ctx.lineCap = "round";
-      ctx.strokeStyle = "rgba(255,60,70,0.38)";
-      ctx.lineWidth = 18;
-      ctx.beginPath();
-      ctx.moveTo(e.x1, e.y1);
-      ctx.lineTo(e.x2, e.y2);
-      ctx.stroke();
-
-      ctx.strokeStyle = "rgba(255,140,60,0.85)";
-      ctx.lineWidth = 9;
-      ctx.stroke();
-
-      ctx.strokeStyle = "rgba(255,248,210,0.95)";
-      ctx.lineWidth = 3.5;
-      ctx.stroke();
-      ctx.restore();
-    }
-
-    for (const [ex, ey] of [[e.x1, e.y1], [e.x2, e.y2]]) {
-      ctx.fillStyle = rgba(0.24, 0.16, 0.36);
-      ctx.beginPath();
-      ctx.arc(ex, ey, 9, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = e.state === "active"
-        ? rgba(1.0, 0.9, 0.45)
-        : e.state === "warn"
-        ? rgba(1.0, 0.38, 0.38)
-        : rgba(0.65, 0.45, 0.85);
-      ctx.beginPath();
-      ctx.arc(ex, ey, 4.5, 0, Math.PI * 2);
-      ctx.fill();
-    }
-  }
-
-  function drawWisps(e) {
-    ctx.fillStyle = rgba(0.22, 0.14, 0.34);
-    ctx.beginPath();
-    ctx.arc(e.cx, e.cy, 8, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.strokeStyle = rgba(0.75, 0.45, 1.0, 0.35);
+  function drawIceGlint(px, py, x, y) {
+    const ph = (clock * 0.5 + ((x * 7 + y * 13) % 10) / 10) % 1;
+    if (ph > 0.25) return;
+    const a = Math.sin((ph / 0.25) * Math.PI);
+    const sx = px + 8 + ((x * 5 + y * 3) % 16);
+    const sy = py + 8 + ((x * 3 + y * 7) % 14);
+    ctx.strokeStyle = rgba(1, 1, 1, a);
     ctx.lineWidth = 1.5;
     ctx.beginPath();
-    ctx.arc(e.cx, e.cy, e.radius, 0, Math.PI * 2);
+    ctx.moveTo(sx - 4, sy);
+    ctx.lineTo(sx + 4, sy);
+    ctx.moveTo(sx, sy - 4);
+    ctx.lineTo(sx, sy + 4);
     ctx.stroke();
-
-    for (let k = 0; k < e.count; k++) {
-      const a = e.ang + (k * Math.PI * 2) / e.count;
-      const ox = e.cx + Math.cos(a) * e.radius;
-      const oy = e.cy + Math.sin(a) * e.radius;
-      const ta = a - Math.sign(e.speed) * 0.25;
-      ctx.strokeStyle = "rgba(255,110,40,0.45)";
-      ctx.lineWidth = 6;
-      ctx.lineCap = "round";
-      ctx.beginPath();
-      ctx.moveTo(e.cx + Math.cos(ta) * e.radius, e.cy + Math.sin(ta) * e.radius);
-      ctx.lineTo(ox, oy);
-      ctx.stroke();
-
-      ctx.fillStyle = "rgba(255,90,30,0.35)";
-      ctx.beginPath();
-      ctx.arc(ox, oy, 16, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = "#ff7828";
-      ctx.beginPath();
-      ctx.arc(ox, oy, 9.5, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = "#fff4c2";
-      ctx.beginPath();
-      ctx.arc(ox, oy, 4.5, 0, Math.PI * 2);
-      ctx.fill();
-    }
   }
 
-  function drawCrusher(e) {
-    const jx = e.warn > 0 ? randRange(-2, 2) * e.warn : 0;
-    const x = e.x + jx;
-    const y = e.y;
-
-    ctx.fillStyle = rgba(0.18, 0.14, 0.28);
+  function drawBelt(px, py, dir) {
+    ctx.fillStyle = "#2a2238";
+    ctx.fillRect(px, py, TS, TS);
+    ctx.fillStyle = "#3a3050";
+    ctx.fillRect(px + 1, py + 1, TS - 2, TS - 2);
+    ctx.fillStyle = "#171021";
+    ctx.fillRect(px, py, TS, 9);
+    ctx.save();
     ctx.beginPath();
-    ctx.roundRect(x, y, e.w, e.h - 4, 4);
-    ctx.fill();
-    ctx.strokeStyle = e.warn > 0 ? rgba(1.0, 0.45, 0.3, 0.9) : rgba(0.65, 0.55, 0.95, 0.7);
-    ctx.lineWidth = 2;
-    ctx.stroke();
-
-    ctx.fillStyle = e.warn > 0 ? "#ff5247" : "#7ee8ff";
-    ctx.fillRect(x + e.w * 0.5 - 8, y + 9, 16, 6);
-
-    const count = Math.floor(e.w / 16);
-    for (let i = 0; i < count; i++) {
-      const sx = x + i * 16;
-      ctx.fillStyle = "#e8eaf6";
+    ctx.rect(px, py, TS, 9);
+    ctx.clip();
+    const off = ((clock * 40) % 16) * dir;
+    ctx.fillStyle = "#ffb13a";
+    for (let k = -1; k < 3; k++) {
+      const x0 = px + k * 16 + off + (dir > 0 ? 2 : 10);
       ctx.beginPath();
-      ctx.moveTo(sx + 2, y + e.h - 6);
-      ctx.lineTo(sx + 14, y + e.h - 6);
-      ctx.lineTo(sx + 8, y + e.h + 4);
+      ctx.moveTo(x0, py + 1);
+      ctx.lineTo(x0 + 5 * dir, py + 4.5);
+      ctx.lineTo(x0, py + 8);
+      ctx.lineTo(x0 + 3 * dir, py + 8);
+      ctx.lineTo(x0 + 8 * dir, py + 4.5);
+      ctx.lineTo(x0 + 3 * dir, py + 1);
       ctx.closePath();
       ctx.fill();
     }
-  }
-
-  function drawUpdraft(e) {
-    const topY = e.y - e.h;
-    const grad = ctx.createLinearGradient(0, e.y, 0, topY);
-    grad.addColorStop(0, "rgba(70, 235, 255, 0.28)");
-    grad.addColorStop(0.7, "rgba(130, 170, 255, 0.12)");
-    grad.addColorStop(1, "rgba(130, 170, 255, 0.0)");
-    ctx.fillStyle = grad;
-    ctx.fillRect(e.x + 4, topY, e.w - 8, e.h);
-
-    ctx.fillStyle = rgba(0.16, 0.24, 0.36);
-    ctx.fillRect(e.x + 2, e.y - 6, e.w - 4, 6);
-    ctx.fillStyle = rgba(0.35, 0.95, 1.0, 0.85);
-    ctx.fillRect(e.x + 6, e.y - 6, e.w - 12, 3);
-
-    for (let i = 0; i < 6; i++) {
-      const k = (clock * 1.4 + i / 6) % 1;
-      const lx = e.x + 10 + ((i * 19) % Math.max(12, e.w - 20));
-      const ly = lerp(e.y - 8, topY + 12, k);
-      ctx.strokeStyle = rgba(0.55, 0.96, 1.0, 0.65 * (1 - k));
-      ctx.lineWidth = 2;
+    ctx.restore();
+    ctx.strokeStyle = "#6b5d8a";
+    ctx.lineWidth = 2;
+    for (const cx of [px + 9, px + 23]) {
       ctx.beginPath();
-      ctx.moveTo(lx, ly);
-      ctx.lineTo(lx + Math.sin(clock * 6 + i) * 3, ly - 18);
+      ctx.arc(cx, py + 21, 6, 0, Math.PI * 2);
+      const a = clock * 6 * dir;
+      ctx.moveTo(cx, py + 21);
+      ctx.lineTo(cx + Math.cos(a) * 6, py + 21 + Math.sin(a) * 6);
       ctx.stroke();
     }
+  }
+
+  function drawOneWay(px, py) {
+    ctx.fillStyle = "#3b2c5c";
+    ctx.fillRect(px, py, TS, 8);
+    ctx.fillStyle = "#b48cff";
+    ctx.fillRect(px, py, TS, 3);
+    ctx.fillStyle = "#1d1330";
+    for (let k = 0; k < 3; k++) ctx.fillRect(px + 4 + k * 10, py + 4, 5, 3);
+  }
+
+  function drawShooter(e) {
+    const dx = e.dir === "l" ? -1 : e.dir === "r" ? 1 : 0;
+    const fire = e.kind === "fire";
+    const charge = e.shots && e.cd < 0.5 ? 1 - e.cd / 0.5 : 0;
+    const glow = 0.35 + 0.65 * charge;
+    ctx.save();
+    ctx.translate(e.x, e.y);
+    ctx.fillStyle = "#2b2338";
+    ctx.beginPath();
+    ctx.roundRect(-TS / 2 + 2, -TS / 2 + 2, TS - 4, TS - 4, 6);
+    ctx.fill();
+    ctx.strokeStyle = fire ? "#ff7a3a" : "#9d93b5";
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    ctx.rotate(dx < 0 ? Math.PI : dx > 0 ? 0 : Math.PI / 2);
+    ctx.fillStyle = "#171021";
+    ctx.fillRect(2, -7, 14, 14);
+    ctx.fillStyle = fire ? rgba(1, 0.55, 0.15, glow) : rgba(0.75, 0.7, 0.85, glow);
+    ctx.beginPath();
+    ctx.arc(12, 0, 4 + 3 * charge, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+    for (const sh of e.shots || []) drawShot(sh, sh.vx, sh.vy);
   }
 
   function paintBlocks() {
     blockCtx.clearRect(0, 0, W, H);
-    dynTiles = [];
     for (let y = 0; y < ROWS; y++) {
       for (let x = 0; x < COLS; x++) {
-        const c = grid[y][x];
-        const px = x * TS;
-        const py = y * TS;
-        if (c === "#") {
-          drawBlock(blockCtx, px, py, x, y);
-        } else if (c === "^" || c === "v" || c === "~" || c === "E" || c === "=" || c === "C") {
-          dynTiles.push({ x, y, c, px, py, key: cellKey(x, y) });
-        }
+        const bc = grid[y][x];
+        if (bc === "#") drawBlock(blockCtx, x * TS, y * TS, x, y);
+        else if (bc === "i") drawIce(blockCtx, x * TS, y * TS, x, y);
       }
     }
     blocksDirty = false;
@@ -5700,14 +4586,29 @@
   function drawTiles() {
     if (blocksDirty) paintBlocks();
     ctx.drawImage(blockLayer, 0, 0);
-    for (let i = 0; i < dynTiles.length; i++) {
-      const t = dynTiles[i];
-      if (t.c === "^") drawSpike(t.px, t.py, 0);
-      else if (t.c === "v") drawSpike(t.px, t.py, 1);
-      else if (t.c === "~") drawLava(t.px, t.py, t.x);
-      else if (t.c === "E") drawDoor(t.px, t.py);
-      else if (t.c === "=") drawSpring(t.px, t.py, t.key);
-      else if (t.c === "C") drawCheckpoint(t.px, t.py, t.x, t.y);
+    for (let y = 0; y < ROWS; y++) {
+      for (let x = 0; x < COLS; x++) {
+        const c = grid[y][x];
+        const px = x * TS;
+        const py = y * TS;
+        if (c === "^") {
+          drawSpike(px, py, 0);
+        } else if (c === "v") {
+          drawSpike(px, py, 1);
+        } else if (c === "~") {
+          drawLava(px, py, x);
+        } else if (c === "E") {
+          drawDoor(px, py);
+        } else if (c === "=") {
+          drawSpring(px, py, cellKey(x, y));
+        } else if (c === "i") {
+          drawIceGlint(px, py, x, y);
+        } else if (c === "<" || c === ">") {
+          drawBelt(px, py, c === ">" ? 1 : -1);
+        } else if (c === "-") {
+          drawOneWay(px, py);
+        }
+      }
     }
     for (const f of crumbles.values()) {
       drawCrumble(f.x * TS, f.y * TS, f);
@@ -5716,18 +4617,13 @@
 
   function drawEnts() {
     for (const e of ents) {
-      if (e.type === "updraft") drawUpdraft(e);
-    }
-    for (const e of ents) {
       if (e.type === "plat") drawPlatform(e);
-      else if (e.type === "crusher") drawCrusher(e);
     }
     for (const e of ents) {
-      if (e.type === "geyser") drawGeyser(e);
-      else if (e.type === "laser") drawLaser(e);
-      else if (e.type === "pendulum") drawPendulum(e);
-      else if (e.type === "wisps") drawWisps(e);
-      else if (e.type === "saw") drawSaw(e);
+      if (e.type === "saw") drawSaw(e);
+    }
+    for (const e of ents) {
+      if (e.type === "shooter") drawShooter(e);
     }
   }
 
@@ -5851,7 +4747,7 @@
     let gCol = [0.65, 0.65, 0.72];
     if (gEnabled) {
       if (gHand) {
-        gLabel = gFallbackMode ? "HAND: MOTION" : `HAND: ON ${Math.round(gLatencyMs)}ms`;
+        gLabel = gFallbackMode ? "HAND: MOTION" : "HAND: ON";
         gCol = [0.35, 0.95, 0.45];
       } else {
         gLabel = "HAND: SHOW HAND";
@@ -5887,12 +4783,6 @@
     ctx.fill();
   }
 
-  function formatLivesHud() {
-    if (maxLives === 0) return "LIVES: ∞";
-    if (maxLives <= 7) return `LIVES: ${"♥".repeat(livesLeft)}${"♡".repeat(Math.max(0, maxLives - livesLeft))}`;
-    return `LIVES: ♥ × ${livesLeft}`;
-  }
-
   function drawHud() {
     ctx.fillStyle = rgba(0.04, 0.02, 0.08, 0.78);
     ctx.fillRect(0, 0, W, 34);
@@ -5900,63 +4790,48 @@
     ctx.fillRect(0, 33, W, 1);
 
     const custom = levelIdx === -1;
-    const isMain = runMode === "main" && !custom;
     const queueLabel = custom
       ? "MY LEVEL"
-      : isMain
-      ? `LEVEL ${mainIdx + 1}/${MAIN_LEVEL_COUNT}`
       : isDefaultOrder()
-      ? `EXTRA ${levelIdx + 1}/${LEVEL_COUNT}`
-      : `EXTRA ${levelIdx + 1} (${orderPos + 1}/${levelOrder.length})`;
+      ? `LEVEL ${levelIdx + 1}/${LEVEL_COUNT}`
+      : `LEVEL ${levelIdx + 1} (${orderPos + 1}/${levelOrder.length})`;
     drawText(`${queueLabel}  -  ${level.name}`, 14, 23, 16, [1, 0.84, 0.88]);
 
-    const pipCount = custom ? 0 : (isMain ? MAIN_LEVEL_COUNT : levelOrder.length);
-    const activePos = isMain ? mainIdx : orderPos;
+    const pipCount = custom ? 0 : levelOrder.length;
     const pipStep = pipCount <= 12 ? 15 : 11;
     const pipW = pipCount <= 12 ? 10 : 8;
-    const pipStartX = 365;
+    const pipStartX = 355;
     for (let i = 0; i < pipCount; i++) {
       const px = pipStartX + i * pipStep;
       if (px > 590) break;
-      if (i < activePos) ctx.fillStyle = rgba(0.35, 0.95, 0.55);
-      else if (i === activePos) ctx.fillStyle = rgba(1.0, 0.82, 0.3);
+      if (i < orderPos) ctx.fillStyle = rgba(0.35, 0.95, 0.55);
+      else if (i === orderPos) ctx.fillStyle = rgba(1.0, 0.82, 0.3);
       else ctx.fillStyle = rgba(1, 1, 1, 0.2);
       ctx.fillRect(px, 13, pipW, 8);
     }
 
-    if (timerDisabled) {
-      drawText("NO TIMER", 0, 23, 15, [0.65, 0.9, 1.0], "center", W);
-    } else {
-      const remaining = Math.max(0.0, TIME_LIMIT - limitTime);
-      const timeCol = remaining <= 60.0 ? [1, 0.4, 0.4] : [0.92, 0.92, 1.0];
-      drawText(fmtTime(Math.ceil(remaining)), 0, 23, 16, timeCol, "center", W);
-    }
-    const livesCol = maxLives > 0 && livesLeft <= 1 ? [1, 0.32, 0.4] : [1, 0.52, 0.65];
-    drawText(formatLivesHud(), 0, 23, 16, livesCol, "right", W - 235.0);
-    drawText(`DEATHS: ${deaths}`, 0, 23, 16, [0.92, 0.72, 0.8], "right", W - 115.0);
+    const remaining = Math.max(0.0, TIME_LIMIT - limitTime);
+    const timeCol = remaining <= 60.0 ? [1, 0.4, 0.4] : [0.92, 0.92, 1.0];
+    drawText(fmtTime(Math.ceil(remaining)), 0, 23, 16, timeCol, "center", W);
+    drawText(`DEATHS: ${deaths}`, 0, 23, 16, [1, 0.48, 0.54], "right", W - 120.0);
 
     // Top-left FPS & Hand Control Telemetry
     drawTopLeftInfo(52);
 
-    if (checkpointToastT > 0.0 && state === State.PLAY) {
-      const ca = clamp(checkpointToastT / 0.5, 0, 1);
-      drawText("CHECKPOINT REACHED!", 0, 114, 24, [0.45, 0.98, 1.0, ca], "center", W);
-    }
-
     // Bigger Top Hint Banner for instructional level callouts
     if (level.tips && level.tips.length > 0 && state === State.PLAY) {
       const tipText = level.tips[0];
-      ctx.font = 'bold 20px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
+      ctx.font = 'bold 22px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
       const tw = Math.min(820, Math.max(420, ctx.measureText(tipText).width + 48));
       const tx = W * 0.5 - tw * 0.5;
       ctx.fillStyle = rgba(0.08, 0.04, 0.14, 0.82);
       ctx.beginPath();
-      ctx.roundRect(tx, 48, tw, 40, 10);
+      ctx.roundRect(tx, 48, tw, 44, 10);
       ctx.fill();
       ctx.strokeStyle = rgba(1.0, 0.78, 0.28, 0.55);
       ctx.lineWidth = 1.5;
       ctx.stroke();
-      drawText(tipText, 0, 75, 20, [1.0, 0.92, 0.62], "center", W);
+      drawText(tipText, 0, 77, 22, [1.0, 0.92, 0.62], "center", W);
     }
 
     if (bannerT > 0.0 && state === State.PLAY) {
@@ -5970,11 +4845,9 @@
       ctx.stroke();
       const bannerHeading = levelIdx === -1
         ? "MY LEVEL"
-        : isMain
-        ? `TRIAL ${mainIdx + 1} OF ${MAIN_LEVEL_COUNT}`
         : isDefaultOrder()
-        ? `EXTRA LEVEL ${levelIdx + 1} OF ${LEVEL_COUNT}`
-        : `EXTRA LEVEL ${levelIdx + 1}  (${orderPos + 1} OF ${levelOrder.length})`;
+        ? `LEVEL ${levelIdx + 1} OF ${LEVEL_COUNT}`
+        : `LEVEL ${levelIdx + 1}  (${orderPos + 1} OF ${levelOrder.length})`;
       drawText(bannerHeading, 0, 148, 22, [1, 0.62, 0.62, a], "center", W);
       drawText(level.name, 0, 198, 50, [1, 1, 1, a], "center", W);
       drawText(level.sub, 0, 232, 21, [0.92, 0.82, 1, a], "center", W);
@@ -5983,15 +4856,13 @@
     if (state === State.DEAD) {
       const a2 = clamp(stateT * 6.0, 0.0, 1.0);
       drawText(taunt, 0, H / 2.0 - 40.0, 40, [1, 0.85, 0.85, a2], "center", W);
-      if (maxLives > 0) {
-        drawText(livesLeft === 0 ? "No lives remaining..." : `${livesLeft} ${livesLeft === 1 ? "life" : "lives"} left`, 0, H / 2.0 + 10.0, 22, [1, 0.55, 0.65, a2], "center", W);
-      }
     }
   }
 
   function drawGame() {
     drawTiles();
     drawEnts();
+    drawFx();
     drawLevelTexts();
     if (state === State.PLAY) {
       drawHero(
@@ -6019,10 +4890,10 @@
     // Glowing obsidian showcase pedestal under hero in center of main menu
     const pedX = W / 2.0;
     const pedY = 536.0;
-    const glowGrad = ctx.createRadialGradient(pedX, pedY - 35, 10, pedX, pedY - 35, 150);
-    glowGrad.addColorStop(0, rgba(0.45, 0.85, 1.0, 0.18));
-    glowGrad.addColorStop(1, rgba(0, 0, 0, 0));
-    ctx.fillStyle = glowGrad;
+    const glow = ctx.createRadialGradient(pedX, pedY - 35, 10, pedX, pedY - 35, 150);
+    glow.addColorStop(0, rgba(0.45, 0.85, 1.0, 0.18));
+    glow.addColorStop(1, rgba(0, 0, 0, 0));
+    ctx.fillStyle = glow;
     ctx.beginPath();
     ctx.arc(pedX, pedY - 35, 150, 0, Math.PI * 2);
     ctx.fill();
@@ -6050,32 +4921,15 @@
 
   function drawEnd() {
     drawText("VICTORY!", 0, 210, 98, [1.0, 0.85, 0.3], "center", W);
-    const sub = runMode === "main"
-      ? "You conquered all 4 Trials and defeated the Infernal Sovereign!"
+    const sub = rescued
+      ? "You rescued your brother!"
       : isDefaultOrder()
-      ? "All 20 Extra Levels completed!"
-      : `Completed Extra Levels order: ${levelOrder.map((i) => i + 1).join(" → ")}`;
+      ? "All 20 rooms escaped!"
+      : `Completed custom order: ${levelOrder.map((i) => i + 1).join(" → ")}`;
     drawText(sub, 0, 270, 24, [0.92, 0.84, 1.0], "center", W);
     drawText(`Deaths: ${deaths}     Time: ${fmtTime(totalTime)}`, 0, 380, 36, [1, 1, 1], "center", W);
     if (clock % 1.2 < 0.85) {
       drawText("Press SPACE to play again (or ESC for Main Menu)", 0, 520, 26, [1, 1, 1], "center", W);
-    }
-    drawTopLeftInfo(22);
-  }
-
-  function drawGameOver() {
-    ctx.fillStyle = rgba(0.06, 0.01, 0.03, 0.72);
-    ctx.fillRect(0, 0, W, H);
-    drawText("GAME OVER", 0, 215, 94, [1.0, 0.25, 0.32], "center", W);
-    drawText(`You lost all ${maxLives} ${maxLives === 1 ? "life" : "lives"}!`, 0, 275, 28, [1.0, 0.82, 0.86], "center", W);
-    const reached = runMode === "main"
-      ? (boss ? "Level 5: The Infernal Sovereign" : `Main Level ${mainIdx + 1} of ${MAIN_LEVEL_COUNT}`)
-      : runMode === "extra"
-      ? `Extra Level ${levelIdx + 1} (${orderPos + 1} of ${levelOrder.length})`
-      : "Custom Level";
-    drawText(`Reached: ${reached}     Deaths: ${deaths}     Time: ${fmtTime(totalTime)}`, 0, 370, 24, [0.92, 0.9, 1], "center", W);
-    if (clock % 1.2 < 0.85) {
-      drawText("Press SPACE or ENTER to Try Again  |  ESC for Main Menu", 0, 505, 24, [1, 0.92, 0.7], "center", W);
     }
     drawTopLeftInfo(22);
   }
@@ -6091,13 +4945,12 @@
       drawTitle();
     } else if (state === State.END) {
       drawEnd();
-    } else if (state === State.GAMEOVER) {
-      drawGameOver();
     } else if (state === State.EDITOR) {
       drawEditor();
-    } else if (state === State.BOSS) {
+    } else if (state === State.BOSS || state === State.SCENE) {
       if (blocksDirty) paintBlocks();
-      drawBoss();
+      if (state === State.BOSS) drawBoss();
+      else drawScene();
     } else {
       drawGame();
     }
@@ -6119,7 +4972,7 @@
   }
 
   // --------------------------------------------------------------------------
-  // Main loop (targets smooth 60+ FPS with no artificial cap)
+  // Main loop
   // --------------------------------------------------------------------------
   let lastTs = performance.now();
 
@@ -6143,10 +4996,10 @@
     if (!isPaused) {
       updateEmbers(dt);
       updateParticles(dt);
+      updateFx(dt);
       shake = Math.max(0.0, shake - dt * 30.0);
       flash = Math.max(0.0, flash - dt * 1.5);
       bannerT = Math.max(0.0, bannerT - dt);
-      checkpointToastT = Math.max(0.0, checkpointToastT - dt);
       fadeIn = Math.max(0.0, fadeIn - dt * 2.5);
 
       for (const [k, v] of springAnim.entries()) {
@@ -6156,16 +5009,14 @@
       }
 
       if (!isAnyModalOpen()) {
-        // Timer only runs in normal levels when timer is enabled; frozen in boss fight.
-        if (!timerDisabled && (state === State.PLAY || state === State.DEAD || state === State.WON)) {
-          if (limitTime < TIME_LIMIT) limitTime = Math.min(TIME_LIMIT, limitTime + dt);
+        if (state === State.PLAY || state === State.DEAD || state === State.WON || state === State.BOSS) {
+          limitTime += dt;
           if (Math.abs(limitTime - savedLimitTime) >= 1.0) saveSessionTime();
-          const bossNext = state === State.WON && runMode === "main" && mainIdx === MAIN_LEVEL_COUNT - 2;
-          if (limitTime >= TIME_LIMIT && !bossNext) {
+          if (limitTime >= TIME_LIMIT) {
             lockGame();
           }
         }
-        if (timerDisabled || !isLocked) {
+        if (!isLocked) {
           if (state === State.PLAY) {
             levelTime += dt;
             totalTime += dt;
@@ -6180,17 +5031,13 @@
             updateMovingEntities(dt);
             updateCrumbleBlocks(dt, false);
             if (stateT > 0.85) {
-              if (maxLives > 0 && livesLeft <= 0) {
-                state = State.GAMEOVER;
-                stateT = 0.0;
-                syncMenuChrome();
-              } else {
-                loadLevel(levelIdx, true);
-                beginPlay();
-              }
+              loadLevel(levelIdx, true);
+              beginPlay();
             }
           } else if (state === State.BOSS) {
             updateBoss(dt);
+          } else if (state === State.SCENE) {
+            updateScene(dt);
           } else if (state === State.WON) {
             stateT += dt;
             if (stateT >= 0.9) {
@@ -6202,7 +5049,7 @@
     }
 
     if (state === State.TITLE) {
-      menuTimeSummary.textContent = timerDisabled ? "No Timer" : fmtTime(Math.ceil(Math.max(0.0, TIME_LIMIT - limitTime)));
+      menuTimeSummary.textContent = fmtTime(Math.ceil(Math.max(0.0, TIME_LIMIT - limitTime)));
     }
 
     render();
@@ -6225,10 +5072,10 @@
       ph: Math.random() * Math.PI * 2,
     });
   }
-  loadLevel(0);
+  loadLevel(levelOrder[0]);
   state = State.TITLE;
   syncMenuChrome();
-  if (!timerDisabled && isLocked) {
+  if (isLocked) {
     lockGame();
   }
   requestAnimationFrame(tick);
