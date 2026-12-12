@@ -3327,7 +3327,7 @@
   canvas.addEventListener("pointermove", (e) => {
     if (state !== State.EDITOR) return;
     edHover = editorCell(e);
-    edInfo.textContent = `${edHover.x}, ${edHover.y}`;
+    if (edInfo) edInfo.textContent = `${edHover.x}, ${edHover.y}`;
     if (!edPainting || (edLastCell && edLastCell.x === edHover.x && edLastCell.y === edHover.y)) return;
     edLastCell = edHover;
     if (edErasing && e.buttons & 2) paintAt(edHover, false, ".");
@@ -3335,7 +3335,7 @@
   });
   canvas.addEventListener("pointerleave", () => {
     edHover = null;
-    edInfo.textContent = "";
+    if (edInfo) edInfo.textContent = "";
   });
   window.addEventListener("pointerup", () => {
     if (state !== State.EDITOR) {
@@ -3412,11 +3412,14 @@
     refreshEditorFields();
     edStatus.textContent = msg;
   }
-  const edClick = (id, fn) =>
-    document.getElementById(id).addEventListener("click", (e) => {
+  const edClick = (id, fn) => {
+    const el = document.getElementById(id);
+    if (!el) return; // older index.html without the new buttons
+    el.addEventListener("click", (e) => {
       fn();
       e.currentTarget.blur();
     });
+  };
   edClick("ed-undo", edUndo);
   edClick("ed-redo", edRedo);
   edClick("ed-grid", () => {
