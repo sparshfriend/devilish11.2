@@ -22,12 +22,14 @@
   const STORAGE_CLOAK_KEY = "devilish_cloak_idx";
   const STORAGE_MUTE_KEY = "devilish_muted";
   const STORAGE_CLEARS_KEY = "devilish_clears";
+  const STORAGE_CHALLENGE_KEY = "devilish_challenge_cfg";
 
   // Gesture controls (Webcam + MediaPipe HandLandmarker + local fallback)
-  const GESTURE_RAMP = 0.105;
-  const GESTURE_HOLD_GRACE = 0.30;
-  const GESTURE_TIMEOUT = 0.90;
-  const GESTURE_ALPHA = 0.62;
+  const GESTURE_RAMP = 0.06;
+  const GESTURE_HOLD_GRACE = 0.10;
+  const GESTURE_TIMEOUT = 0.35;
+  const GESTURE_ALPHA_FAST = 0.90;
+  const GESTURE_ALPHA_STEADY = 0.65;
 
   // Player tuning (bigger hero + consistent full-height jump on every tap)
   const PW = 25.0;
@@ -65,6 +67,10 @@
 
   const mainMenu = document.getElementById("main-menu");
   const playBtn = document.getElementById("play-btn");
+  const challengesBtn = document.getElementById("challenges-btn");
+  const challengeOverlay = document.getElementById("challenge-overlay");
+  const challengeResetBtn = document.getElementById("challenge-reset-btn");
+  const challengeCloseBtn = document.getElementById("challenge-close-btn");
   const settingsOpenBtn = document.getElementById("settings-open-btn");
   const controlsOpenBtn = document.getElementById("controls-open-btn");
   const menuCamBtn = document.getElementById("menu-cam-btn");
@@ -202,10 +208,52 @@
   let lockShown = false;
   let playPassOpen = false;
   let orderModalOpen = false;
+  let challengeModalOpen = false;
   let orderContext = "play"; // "play" | "settings"
   let settingsModalOpen = false;
   let controlsModalOpen = false;
   let tuningOverlay = null;
+
+  // Challenge mode state (Easy / Medium / Hard with customizable lives & timer)
+  const CHALLENGE_DEFS = {
+    easy: { key: "easy", label: "EASY", levels: [0, 1, 2, 3, 4, 5], defaultLives: 5, defaultTimer: 180, color: [0.35, 0.95, 0.58] },
+    medium: { key: "medium", label: "MEDIUM", levels: [6, 7, 8, 9, 10, 11, 12], defaultLives: 3, defaultTimer: 120, color: [1.0, 0.82, 0.35] },
+    hard: { key: "hard", label: "HARD", levels: [13, 14, 15, 16, 17, 18, 19], defaultLives: 1, defaultTimer: 60, color: [1.0, 0.38, 0.45] },
+  };
+  let challengeCfg = loadChallengeCfg();
+  let activeChallenge = null; // { key, label, levels, maxLives, livesLeft, totalTimer, timeLeft, failedReason, color }
+
+  function defaultChallengeCfg() {
+    return {
+      easy: { lives: CHALLENGE_DEFS.easy.defaultLives, timer: CHALLENGE_DEFS.easy.defaultTimer },
+      medium: { lives: CHALLENGE_DEFS.medium.defaultLives, timer: CHALLENGE_DEFS.medium.defaultTimer },
+      hard: { lives: CHALLENGE_DEFS.hard.defaultLives, timer: CHALLENGE_DEFS.hard.defaultTimer },
+    };
+  }
+
+  function loadChallengeCfg() {
+    const def = defaultChallengeCfg();
+    try {
+      const raw = localStorage.getItem(STORAGE_CHALLENGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        for (const k of ["easy", "medium", "hard"]) {
+          if (parsed && parsed[k]) {
+            const lives = clamp(parseInt(parsed[k].lives, 10) || def[k].lives, 1, 99);
+            const timer = clamp(parseInt(parsed[k].timer, 10) || def[k].timer, 10, 3600);
+            def[k] = { lives, timer };
+          }
+        }
+      }
+    } catch (_) {}
+    return def;
+  }
+
+  function saveChallengeCfg() {
+    try {
+      localStorage.setItem(STORAGE_CHALLENGE_KEY, JSON.stringify(challengeCfg));
+    } catch (_) {}
+  }
 
   let levelTime = 0.0;
   let shake = 0.0;
@@ -872,7 +920,7 @@
   // UI & Overlay Helpers
   // --------------------------------------------------------------------------
   function isAnyModalOpen() {
-    return lockShown || isPaused || playPassOpen || orderModalOpen || settingsModalOpen || controlsModalOpen || tuningOverlay !== null;
+    return lockShown || isPaused || playPassOpen || orderModalOpen || challengeModalOpen || settingsModalOpen || controlsModalOpen || tuningOverlay !== null;
   }
 
   function isDefaultOrder() {
@@ -962,6 +1010,7 @@
   }
 
   function startRunFromOrder() {
+    activeChallenge = null;
     deaths = 0;
     totalTime = 0.0;
     orderPos = 0;
@@ -974,16 +1023,55 @@
     });
   }
 
+  function startChallenge(key) {
+    if (isLocked) {
+      showLock();
+      return;
+    }
+    const def = CHALLENGE_DEFS[key] || CHALLENGE_DEFS.easy;
+    const cfg = challengeCfg[def.key];
+    activeChallenge = {
+      key: def.key,
+      label: def.label,
+      levels: def.levels,
+      maxLives: cfg.lives,
+      livesLeft: cfg.lives,
+      totalTimer: cfg.timer,
+      timeLeft: cfg.timer,
+      failedReason: "",
+      color: def.color,
+    };
+    deaths = 0;
+    totalTime = 0.0;
+    orderPos = 0;
+    rescued = false;
+    boss = null;
+    scene = null;
+    closeChallengeModal();
+    loadLevel(activeChallenge.levels[0]);
+    beginPlay();
+  }
+
+  function failChallenge(reason) {
+    if (!activeChallenge) return;
+    activeChallenge.failedReason = reason;
+    state = State.END;
+    stateT = 0.0;
+    playSfx("die");
+    syncMenuChrome();
+  }
+
   function nextLevel() {
     if (levelIdx === -1) openEditor();
-    else if (levelIdx === 9) startBoss(1);
-    else if (levelIdx === LEVEL_COUNT - 1) startBoss(2);
+    else if (!activeChallenge && levelIdx === 9) startBoss(1);
+    else if (!activeChallenge && levelIdx === LEVEL_COUNT - 1) startBoss(2);
     else advanceOrder();
   }
 
   function advanceOrder() {
     orderPos += 1;
-    if (orderPos >= levelOrder.length) {
+    const seq = activeChallenge ? activeChallenge.levels : levelOrder;
+    if (orderPos >= seq.length) {
       state = State.END;
       stateT = 0.0;
       totalClears += 1;
@@ -991,10 +1079,118 @@
       playSfx("win");
       syncMenuChrome();
     } else {
-      loadLevel(levelOrder[orderPos]);
+      loadLevel(seq[orderPos]);
       beginPlay();
     }
   }
+
+  // --------------------------------------------------------------------------
+  // Challenge Modal (Easy / Medium / Hard with customizable lives & timer)
+  // --------------------------------------------------------------------------
+  function syncChallengeInputs() {
+    for (const k of ["easy", "medium", "hard"]) {
+      const cfg = challengeCfg[k];
+      const livesIn = document.getElementById(`ch-${k}-lives`);
+      const timerIn = document.getElementById(`ch-${k}-timer`);
+      const livesFmt = document.getElementById(`ch-${k}-lives-fmt`);
+      const timerFmt = document.getElementById(`ch-${k}-timer-fmt`);
+      if (livesIn) livesIn.value = String(cfg.lives);
+      if (timerIn) timerIn.value = String(cfg.timer);
+      if (livesFmt) livesFmt.textContent = `${cfg.lives} ♥`;
+      if (timerFmt) timerFmt.textContent = fmtTime(cfg.timer);
+    }
+  }
+
+  function openChallengeModal() {
+    if (isLocked) {
+      showLock();
+      return;
+    }
+    challengeModalOpen = true;
+    keys.clear();
+    syncChallengeInputs();
+    challengeOverlay.classList.add("active");
+    syncMenuChrome();
+  }
+
+  function closeChallengeModal() {
+    challengeModalOpen = false;
+    challengeOverlay.classList.remove("active");
+    syncMenuChrome();
+    canvas.focus();
+  }
+
+  challengesBtn.addEventListener("click", () => {
+    ensureAudio();
+    openChallengeModal();
+    challengesBtn.blur();
+  });
+  challengeCloseBtn.addEventListener("click", closeChallengeModal);
+  challengeResetBtn.addEventListener("click", () => {
+    challengeCfg = defaultChallengeCfg();
+    saveChallengeCfg();
+    syncChallengeInputs();
+  });
+
+  for (const k of ["easy", "medium", "hard"]) {
+    const livesIn = document.getElementById(`ch-${k}-lives`);
+    const timerIn = document.getElementById(`ch-${k}-timer`);
+    const startBtn = document.getElementById(`ch-${k}-start`);
+    if (livesIn) {
+      livesIn.addEventListener("input", () => {
+        const v = parseInt(livesIn.value, 10);
+        if (!Number.isNaN(v)) {
+          challengeCfg[k].lives = clamp(v, 1, 99);
+          saveChallengeCfg();
+          const fmt = document.getElementById(`ch-${k}-lives-fmt`);
+          if (fmt) fmt.textContent = `${challengeCfg[k].lives} ♥`;
+        }
+      });
+      livesIn.addEventListener("blur", syncChallengeInputs);
+      livesIn.addEventListener("keydown", (e) => {
+        e.stopPropagation();
+        if (e.key === "Escape") closeChallengeModal();
+      });
+    }
+    if (timerIn) {
+      timerIn.addEventListener("input", () => {
+        const v = parseInt(timerIn.value, 10);
+        if (!Number.isNaN(v)) {
+          challengeCfg[k].timer = clamp(v, 10, 3600);
+          saveChallengeCfg();
+          const fmt = document.getElementById(`ch-${k}-timer-fmt`);
+          if (fmt) fmt.textContent = fmtTime(challengeCfg[k].timer);
+        }
+      });
+      timerIn.addEventListener("blur", syncChallengeInputs);
+      timerIn.addEventListener("keydown", (e) => {
+        e.stopPropagation();
+        if (e.key === "Escape") closeChallengeModal();
+      });
+    }
+    if (startBtn) {
+      startBtn.addEventListener("click", () => {
+        ensureAudio();
+        startChallenge(k);
+      });
+    }
+  }
+
+  challengeOverlay.querySelectorAll(".ch-step-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const k = btn.dataset.diff;
+      const field = btn.dataset.field;
+      const delta = parseInt(btn.dataset.delta, 10) || 0;
+      if (!challengeCfg[k]) return;
+      if (field === "lives") {
+        challengeCfg[k].lives = clamp(challengeCfg[k].lives + delta, 1, 99);
+      } else if (field === "timer") {
+        challengeCfg[k].timer = clamp(challengeCfg[k].timer + delta, 10, 3600);
+      }
+      saveChallengeCfg();
+      syncChallengeInputs();
+    });
+  });
 
   // --------------------------------------------------------------------------
   // Play Flow: Play -> Passcode (0000) -> Level Order (saved) -> Start
@@ -1331,6 +1527,7 @@
     pauseOverlay.classList.remove("active");
     if (playPassOpen) closePlayPassGate();
     if (orderModalOpen) closeOrderModal();
+    if (challengeModalOpen) closeChallengeModal();
     if (settingsModalOpen) closeSettings();
     if (controlsModalOpen) closeControls();
     closeTuning();
@@ -1414,7 +1611,7 @@
       const dTip = lmDist(wrist, lms[tipIdx], aspect);
       const dPip = lmDist(wrist, lms[pipIdx], aspect);
       const dMcp = lmDist(wrist, lms[mcpIdx], aspect);
-      if (dTip > dPip * 1.03 && dTip > dMcp * 1.12) {
+      if (dTip > dPip * 1.01 && dTip > dMcp * 1.08) {
         extended += 1;
       }
     }
@@ -1494,15 +1691,27 @@
       gLastLms = lms;
       gAge = 0.0;
       const rawX = 1.0 - (lms[9].x + lms[0].x) * 0.5;
-      gSmoothedX = gSmoothedX === null ? rawX : GESTURE_ALPHA * rawX + (1.0 - GESTURE_ALPHA) * gSmoothedX;
+      if (gSmoothedX === null) {
+        gSmoothedX = rawX;
+      } else {
+        const alpha = Math.abs(rawX - gSmoothedX) > 0.03 ? GESTURE_ALPHA_FAST : GESTURE_ALPHA_STEADY;
+        gSmoothedX = alpha * rawX + (1.0 - alpha) * gSmoothedX;
+      }
       gX = clamp(gSmoothedX, 0.0, 1.0);
       gHand = true;
-      gPalm = isOpenPalm(lms);
+      const palmNow = isOpenPalm(lms);
+      if (palmNow && !gPrevPalm && gJumpCooldown <= 0.0 && !isAnyModalOpen() && (state === State.PLAY || state === State.DEAD || state === State.BOSS)) {
+        pressJump(0.20);
+        gJumpCooldown = 0.10;
+      }
+      gPalm = palmNow;
+      gPrevPalm = palmNow;
     } else {
       gLastLms = null;
       if (gAge > GESTURE_HOLD_GRACE) {
         gHand = false;
         gPalm = false;
+        gPrevPalm = false;
       }
     }
   }
@@ -1526,7 +1735,7 @@
         const p = (gy * step * w + gx * step) * 4;
         const lum = img[p] * 0.299 + img[p + 1] * 0.587 + img[p + 2] * 0.114;
         gray[idx] = lum;
-        if (gPrevGrayFrame && gPrevGrayFrame.length === gray.length && Math.abs(lum - gPrevGrayFrame[idx]) > 20) {
+        if (gPrevGrayFrame && gPrevGrayFrame.length === gray.length && Math.abs(lum - gPrevGrayFrame[idx]) > 16) {
           sumX += 1.0 - gx / cols;
           sumY += gy / rows;
           count += 1;
@@ -1536,12 +1745,17 @@
     }
     gPrevGrayFrame = gray;
 
-    if (count >= 14) {
+    if (count >= 10) {
       const mx = sumX / count;
       const my = sumY / count;
-      gSmoothedX = gSmoothedX === null ? mx : GESTURE_ALPHA * mx + (1.0 - GESTURE_ALPHA) * gSmoothedX;
+      if (gSmoothedX === null) {
+        gSmoothedX = mx;
+      } else {
+        const alpha = Math.abs(mx - gSmoothedX) > 0.03 ? GESTURE_ALPHA_FAST : GESTURE_ALPHA_STEADY;
+        gSmoothedX = alpha * mx + (1.0 - alpha) * gSmoothedX;
+      }
       gX = clamp(gSmoothedX, 0.0, 1.0);
-      gFallbackY = lerp(gFallbackY, my, 0.4);
+      gFallbackY = lerp(gFallbackY, my, 0.55);
       gHand = true;
       gAge = 0.0;
       gPalm = gFallbackY < 0.38;
@@ -1605,14 +1819,24 @@
         try {
           const vision = await import(m.base + "/vision_bundle.mjs");
           const fileset = await vision.FilesetResolver.forVisionTasks(m.base + "/wasm");
-          landmarker = await vision.HandLandmarker.createFromOptions(fileset, {
-            baseOptions: { modelAssetPath: m.model, delegate: "CPU" },
+          const opts = {
             runningMode: "VIDEO",
             numHands: 1,
-            minHandDetectionConfidence: 0.42,
-            minHandPresenceConfidence: 0.42,
-            minTrackingConfidence: 0.42,
-          });
+            minHandDetectionConfidence: 0.40,
+            minHandPresenceConfidence: 0.40,
+            minTrackingConfidence: 0.40,
+          };
+          try {
+            landmarker = await vision.HandLandmarker.createFromOptions(fileset, {
+              ...opts,
+              baseOptions: { modelAssetPath: m.model, delegate: "GPU" },
+            });
+          } catch (_) {
+            landmarker = await vision.HandLandmarker.createFromOptions(fileset, {
+              ...opts,
+              baseOptions: { modelAssetPath: m.model, delegate: "CPU" },
+            });
+          }
           postMessage({ type: "ready" });
         } catch (err) {
           postMessage({ type: "fail", error: String(err) });
@@ -1707,7 +1931,7 @@
     }
     try {
       camStream = await navigator.mediaDevices.getUserMedia({
-        video: { width: { ideal: 320 }, height: { ideal: 240 }, frameRate: { ideal: 30 }, facingMode: "user" },
+        video: { width: { ideal: 320 }, height: { ideal: 240 }, frameRate: { ideal: 60, min: 30 }, facingMode: "user" },
         audio: false,
       });
     } catch (_) {
@@ -1763,9 +1987,20 @@
     }
   }
 
+  let gUseRvfc = false;
   function scheduleCamPump() {
-    if (gPumpRafId) cancelAnimationFrame(gPumpRafId);
-    gPumpRafId = requestAnimationFrame(pumpCamFrame);
+    if (gPumpRafId) {
+      if (gUseRvfc && camVideo.cancelVideoFrameCallback) camVideo.cancelVideoFrameCallback(gPumpRafId);
+      else cancelAnimationFrame(gPumpRafId);
+      gPumpRafId = 0;
+    }
+    if (camVideo.requestVideoFrameCallback) {
+      gUseRvfc = true;
+      gPumpRafId = camVideo.requestVideoFrameCallback(pumpCamFrame);
+    } else {
+      gUseRvfc = false;
+      gPumpRafId = requestAnimationFrame(pumpCamFrame);
+    }
   }
 
   function pumpCamFrame() {
@@ -1784,6 +2019,7 @@
       if (camVideo.currentTime !== gLastVideoTime) {
         gLastVideoTime = camVideo.currentTime;
         gLastFrameAdvanceAt = now;
+        drawCamPreview(gLastLms);
       } else if (!document.hidden && now - gLastFrameAdvanceAt > 6000 && !gRestartingCam) {
         gLastFrameAdvanceAt = now;
         restartCameraStream();
@@ -1791,22 +2027,20 @@
       }
 
       const isNewFrame = camVideo.currentTime !== gLastDetectVideoTime;
-      // 20 checks a second with the worker; fewer if detection has to share the game thread
-      const interval = handWorker || gFallbackMode ? 50 : 100;
+      // Process every incoming camera frame immediately when the worker is ready (zero artificial throttle)
+      const interval = handWorker || gFallbackMode ? 0 : 33;
       if (isNewFrame && !workerBusy && now - gLastDetectAt >= interval) {
         gLastDetectAt = now;
         gLastDetectVideoTime = camVideo.currentTime;
 
-        const targetW = 256;
-        const targetH = Math.max(144, Math.round((targetW * camVideo.videoHeight) / camVideo.videoWidth));
+        const targetW = 192;
+        const targetH = Math.max(108, Math.round((targetW * camVideo.videoHeight) / camVideo.videoWidth));
         if (camProcCanvas.width !== targetW || camProcCanvas.height !== targetH) {
           camProcCanvas.width = targetW;
           camProcCanvas.height = targetH;
           gPrevGrayFrame = null;
         }
         camProcCtx.drawImage(camVideo, 0, 0, targetW, targetH);
-
-        drawCamPreview(gLastLms);
 
         if (gFallbackMode) {
           fallbackDetectHand();
@@ -1930,8 +2164,8 @@
     }
     if (!gHand) return;
     if (gPalm && !gPrevPalm && gJumpCooldown <= 0.0 && (state === State.PLAY || state === State.DEAD || state === State.BOSS)) {
-      pressJump(0.18);
-      gJumpCooldown = 0.16;
+      pressJump(0.20);
+      gJumpCooldown = 0.10;
     }
     gPrevPalm = gPalm;
   }
@@ -3484,7 +3718,8 @@
     if (state === State.TITLE) {
       openPlayPassGate();
     } else if (state === State.END) {
-      startRunFromOrder();
+      if (activeChallenge) startChallenge(activeChallenge.key);
+      else startRunFromOrder();
     } else if (state === State.SCENE) {
       advanceScene();
     } else {
@@ -3510,7 +3745,7 @@
       return;
     }
 
-    if (e.code === "KeyP" && (state === State.PLAY || state === State.DEAD || state === State.WON || state === State.BOSS) && !playPassOpen && !orderModalOpen && !settingsModalOpen && !controlsModalOpen) {
+    if (e.code === "KeyP" && (state === State.PLAY || state === State.DEAD || state === State.WON || state === State.BOSS) && !playPassOpen && !orderModalOpen && !challengeModalOpen && !settingsModalOpen && !controlsModalOpen) {
       e.preventDefault();
       togglePause();
       return;
@@ -3521,6 +3756,7 @@
         if (isPaused) togglePause();
         else if (playPassOpen) closePlayPassGate();
         else if (orderModalOpen) closeOrderModal();
+        else if (challengeModalOpen) closeChallengeModal();
         else if (settingsModalOpen) closeSettings();
         else if (controlsModalOpen) closeControls();
         else closeTuning();
@@ -3549,7 +3785,12 @@
     if (state === State.TITLE || state === State.END) {
       if (e.code === "Enter") {
         if (state === State.TITLE) openPlayPassGate();
+        else if (activeChallenge) startChallenge(activeChallenge.key);
         else startRunFromOrder();
+      } else if (e.code === "Escape" && state === State.END) {
+        activeChallenge = null;
+        state = State.TITLE;
+        syncMenuChrome();
       }
     } else if (state === State.SCENE || state === State.BOSS) {
       if (e.code === "Enter" && state === State.SCENE) {
@@ -3823,7 +4064,7 @@
       const mag = Math.abs(off);
       if (mag > gDeadzone) {
         const norm = clamp((mag - gDeadzone) / GESTURE_RAMP, 0.0, 1.0);
-        dir = Math.sign(off) * (0.55 + 0.45 * norm);
+        dir = Math.sign(off) * (0.68 + 0.32 * norm);
       }
     }
 
@@ -3964,6 +4205,9 @@
     state = State.DEAD;
     stateT = 0.0;
     deaths += 1;
+    if (activeChallenge) {
+      activeChallenge.livesLeft = Math.max(0, activeChallenge.livesLeft - 1);
+    }
     shake = 14.0;
     flash = 0.35;
     taunt = msg !== "" ? msg : taunts[Math.floor(Math.random() * taunts.length)];
@@ -4793,14 +5037,17 @@
     ctx.fillRect(0, 33, W, 1);
 
     const custom = levelIdx === -1;
+    const seqLen = activeChallenge ? activeChallenge.levels.length : levelOrder.length;
     const queueLabel = custom
       ? "MY LEVEL"
+      : activeChallenge
+      ? `${activeChallenge.label} (${orderPos + 1}/${seqLen})`
       : isDefaultOrder()
       ? `LEVEL ${levelIdx + 1}/${LEVEL_COUNT}`
-      : `LEVEL ${levelIdx + 1} (${orderPos + 1}/${levelOrder.length})`;
-    drawText(`${queueLabel}  -  ${level.name}`, 14, 23, 16, [1, 0.84, 0.88]);
+      : `LEVEL ${levelIdx + 1} (${orderPos + 1}/${seqLen})`;
+    drawText(`${queueLabel}  -  ${level.name}`, 14, 23, 16, activeChallenge ? activeChallenge.color : [1, 0.84, 0.88]);
 
-    const pipCount = custom ? 0 : levelOrder.length;
+    const pipCount = custom ? 0 : seqLen;
     const pipStep = pipCount <= 12 ? 15 : 11;
     const pipW = pipCount <= 12 ? 10 : 8;
     const pipStartX = 355;
@@ -4813,10 +5060,20 @@
       ctx.fillRect(px, 13, pipW, 8);
     }
 
-    const remaining = Math.max(0.0, TIME_LIMIT - limitTime);
-    const timeCol = remaining <= 60.0 ? [1, 0.4, 0.4] : [0.92, 0.92, 1.0];
-    drawText(fmtTime(Math.ceil(remaining)), 0, 23, 16, timeCol, "center", W);
-    drawText(`DEATHS: ${deaths}`, 0, 23, 16, [1, 0.48, 0.54], "right", W - 120.0);
+    if (activeChallenge) {
+      const chRem = Math.max(0.0, activeChallenge.timeLeft);
+      const chCol = chRem <= 15.0 ? [1, 0.38, 0.42] : [0.42, 0.9, 1.0];
+      drawText(`TIME: ${fmtTime(Math.ceil(chRem))}`, 0, 23, 16, chCol, "center", W);
+      const livesStr = activeChallenge.livesLeft <= 5
+        ? "♥".repeat(activeChallenge.livesLeft)
+        : `♥ x${activeChallenge.livesLeft}`;
+      drawText(`LIVES: ${livesStr || "0"}`, 0, 23, 16, [1, 0.48, 0.58], "right", W - 120.0);
+    } else {
+      const remaining = Math.max(0.0, TIME_LIMIT - limitTime);
+      const timeCol = remaining <= 60.0 ? [1, 0.4, 0.4] : [0.92, 0.92, 1.0];
+      drawText(fmtTime(Math.ceil(remaining)), 0, 23, 16, timeCol, "center", W);
+      drawText(`DEATHS: ${deaths}`, 0, 23, 16, [1, 0.48, 0.54], "right", W - 120.0);
+    }
 
     // Top-left FPS & Hand Control Telemetry
     drawTopLeftInfo(52);
@@ -4923,6 +5180,42 @@
   }
 
   function drawEnd() {
+    if (activeChallenge && activeChallenge.failedReason) {
+      drawText("CHALLENGE FAILED", 0, 200, 82, [1.0, 0.35, 0.42], "center", W);
+      drawText(`${activeChallenge.label} CHALLENGE  -  ${activeChallenge.failedReason}`, 0, 268, 26, [1.0, 0.85, 0.85], "center", W);
+      drawText(
+        `Rooms Cleared: ${orderPos}/${activeChallenge.levels.length}     Time Used: ${fmtTime(totalTime)}`,
+        0,
+        370,
+        30,
+        [1, 1, 1],
+        "center",
+        W
+      );
+      if (clock % 1.2 < 0.85) {
+        drawText("Press SPACE to retry challenge (or ESC for Main Menu)", 0, 520, 26, [1, 1, 1], "center", W);
+      }
+      drawTopLeftInfo(22);
+      return;
+    }
+    if (activeChallenge) {
+      drawText("CHALLENGE COMPLETE!", 0, 200, 76, activeChallenge.color, "center", W);
+      drawText(`${activeChallenge.label} CHALLENGE CLEARED!`, 0, 268, 26, [0.92, 0.95, 1.0], "center", W);
+      drawText(
+        `Lives Left: ${activeChallenge.livesLeft}/${activeChallenge.maxLives}     Time Left: ${fmtTime(Math.ceil(activeChallenge.timeLeft))}`,
+        0,
+        370,
+        32,
+        [1, 1, 1],
+        "center",
+        W
+      );
+      if (clock % 1.2 < 0.85) {
+        drawText("Press SPACE to replay challenge (or ESC for Main Menu)", 0, 520, 26, [1, 1, 1], "center", W);
+      }
+      drawTopLeftInfo(22);
+      return;
+    }
     drawText("VICTORY!", 0, 210, 98, [1.0, 0.85, 0.3], "center", W);
     const sub = rescued
       ? "You rescued your brother!"
@@ -5018,6 +5311,12 @@
           if (limitTime >= TIME_LIMIT) {
             lockGame();
           }
+          if (activeChallenge && !isLocked) {
+            activeChallenge.timeLeft = Math.max(0.0, activeChallenge.timeLeft - dt);
+            if (activeChallenge.timeLeft <= 0.0) {
+              failChallenge("TIME'S UP!");
+            }
+          }
         }
         if (!isLocked) {
           if (state === State.PLAY) {
@@ -5034,8 +5333,12 @@
             updateMovingEntities(dt);
             updateCrumbleBlocks(dt, false);
             if (stateT > 0.85) {
-              loadLevel(levelIdx, true);
-              beginPlay();
+              if (activeChallenge && activeChallenge.livesLeft <= 0) {
+                failChallenge("OUT OF LIVES!");
+              } else {
+                loadLevel(levelIdx, true);
+                beginPlay();
+              }
             }
           } else if (state === State.BOSS) {
             updateBoss(dt);

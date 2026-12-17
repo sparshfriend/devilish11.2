@@ -78,23 +78,42 @@
       color: #e9d7ff;
       letter-spacing: 1px;
     }
-    #play-btn {
-      padding: 13px 54px;
-      font-size: 21px;
+    .menu-play-row {
+      display: flex;
+      gap: 14px;
+      flex-wrap: wrap;
+      justify-content: center;
+      align-items: center;
+    }
+    #play-btn, #challenges-btn {
+      padding: 13px 40px;
+      font-size: 20px;
       font-weight: 900;
       letter-spacing: 2px;
       border-radius: 999px;
-      border: 2px solid #ff8c96;
-      background: linear-gradient(180deg, #ff4757 0%, #c81d2f 100%);
       color: #ffffff;
       cursor: pointer;
-      box-shadow: 0 10px 28px rgba(255, 50, 75, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.35);
       transition: transform 0.12s, box-shadow 0.12s, filter 0.12s;
+    }
+    #play-btn {
+      border: 2px solid #ff8c96;
+      background: linear-gradient(180deg, #ff4757 0%, #c81d2f 100%);
+      box-shadow: 0 10px 28px rgba(255, 50, 75, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.35);
     }
     #play-btn:hover {
       transform: translateY(-2px) scale(1.03);
       filter: brightness(1.08);
       box-shadow: 0 14px 34px rgba(255, 60, 85, 0.55);
+    }
+    #challenges-btn {
+      border: 2px solid #7ee8ff;
+      background: linear-gradient(180deg, #279af1 0%, #1756b8 100%);
+      box-shadow: 0 10px 28px rgba(40, 155, 245, 0.38), inset 0 1px 0 rgba(255, 255, 255, 0.35);
+    }
+    #challenges-btn:hover {
+      transform: translateY(-2px) scale(1.03);
+      filter: brightness(1.08);
+      box-shadow: 0 14px 34px rgba(60, 180, 255, 0.55);
     }
     .menu-actions {
       display: flex;
@@ -477,6 +496,126 @@
     .slider-note { font-size: 12px; color: #a997c9; margin-bottom: 16px; }
     #cam-panel.on-top { z-index: 11; }
 
+    /* Challenges Modal */
+    .challenge-box {
+      background: #180e29;
+      border: 1px solid rgba(108, 229, 255, 0.4);
+      border-radius: 12px;
+      padding: 20px 24px;
+      width: min(94%, 760px);
+      max-height: 92%;
+      overflow-y: auto;
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.85);
+    }
+    .challenge-box h2 {
+      color: #6ce5ff;
+      font-size: 22px;
+      margin-bottom: 4px;
+      text-align: center;
+    }
+    .challenge-sub {
+      color: #cbbbe8;
+      font-size: 13px;
+      text-align: center;
+      margin-bottom: 14px;
+    }
+    .challenge-grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 12px;
+      margin-bottom: 14px;
+    }
+    .ch-card {
+      background: rgba(255, 255, 255, 0.04);
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      border-radius: 10px;
+      padding: 14px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .ch-card.easy { border-color: rgba(80, 235, 140, 0.45); }
+    .ch-card.medium { border-color: rgba(255, 210, 90, 0.45); }
+    .ch-card.hard { border-color: rgba(255, 80, 95, 0.5); }
+    .ch-title {
+      font-size: 18px;
+      font-weight: 900;
+      letter-spacing: 1.5px;
+      text-align: center;
+    }
+    .ch-card.easy .ch-title { color: #55f096; }
+    .ch-card.medium .ch-title { color: #ffd35c; }
+    .ch-card.hard .ch-title { color: #ff5866; }
+    .ch-desc {
+      font-size: 12px;
+      color: #bcaad8;
+      text-align: center;
+      min-height: 28px;
+    }
+    .ch-field {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .ch-field-head {
+      display: flex;
+      justify-content: space-between;
+      font-size: 12px;
+      font-weight: 700;
+      color: #e9dcff;
+    }
+    .ch-field-head span.ch-fmt {
+      color: #6ce5ff;
+    }
+    .ch-stepper {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+    }
+    .ch-step-btn {
+      width: 30px;
+      height: 30px;
+      border-radius: 6px;
+      border: 1px solid rgba(255, 255, 255, 0.22);
+      background: #2c1a4b;
+      color: #ffffff;
+      font-size: 15px;
+      font-weight: 800;
+      cursor: pointer;
+    }
+    .ch-step-btn:hover { background: #3e2668; }
+    .ch-input {
+      flex: 1;
+      min-width: 0;
+      height: 30px;
+      padding: 0 6px;
+      border-radius: 6px;
+      border: 1px solid rgba(255, 255, 255, 0.22);
+      background: #0d0717;
+      color: #ffffff;
+      font-size: 14px;
+      font-weight: 700;
+      text-align: center;
+      outline: none;
+    }
+    .ch-input:focus { border-color: #6ce5ff; }
+    .ch-start-btn {
+      margin-top: 4px;
+      padding: 9px 12px;
+      border-radius: 7px;
+      border: 1px solid rgba(255, 255, 255, 0.25);
+      font-size: 14px;
+      font-weight: 800;
+      letter-spacing: 0.8px;
+      color: #ffffff;
+      cursor: pointer;
+      transition: filter 0.12s, transform 0.12s;
+    }
+    .ch-start-btn:hover { filter: brightness(1.12); transform: translateY(-1px); }
+    .ch-card.easy .ch-start-btn { background: #1e9e56; border-color: #55f096; }
+    .ch-card.medium .ch-start-btn { background: #c48414; border-color: #ffd35c; }
+    .ch-card.hard .ch-start-btn { background: #d42436; border-color: #ff6e7a; }
+
     /* Level Editor */
     #editor-bar {
       position: absolute; top: 0; left: 0; right: 0; height: 27%; overflow-y: auto; z-index: 7;
@@ -516,7 +655,10 @@
           <h1>DEVILISH</h1>
           <p>20 Trials of Flame &amp; Steel</p>
         </div>
-        <button id="play-btn" type="button">PLAY</button>
+        <div class="menu-play-row">
+          <button id="play-btn" type="button">STORY MODE</button>
+          <button id="challenges-btn" type="button">CHALLENGES</button>
+        </div>
         <div class="menu-actions">
           <button id="settings-open-btn" class="menu-sec-btn" type="button">Settings</button>
           <button id="controls-open-btn" class="menu-sec-btn" type="button">Controls</button>
@@ -543,6 +685,85 @@
       <canvas id="cam-preview" width="176" height="132" title="Click to recenter hand position"></canvas>
     </div>
     <video id="cam-video" playsinline muted autoplay></video>
+
+    <!-- Challenges Modal -->
+    <div id="challenge-overlay" class="overlay-backdrop" role="dialog" aria-modal="true" aria-labelledby="challenge-title">
+      <div class="challenge-box">
+        <h2 id="challenge-title">CHALLENGE MODE</h2>
+        <p class="challenge-sub">Customize life count and timer independently for Easy, Medium, and Hard challenges.</p>
+        <div class="challenge-grid">
+          <div class="ch-card easy" data-diff="easy">
+            <div class="ch-title">EASY</div>
+            <div class="ch-desc">Rooms 1 - 6<br />Warm-up trials</div>
+            <div class="ch-field">
+              <div class="ch-field-head"><span>Lives</span><span class="ch-fmt" id="ch-easy-lives-fmt">5 ♥</span></div>
+              <div class="ch-stepper">
+                <button class="ch-step-btn" type="button" data-diff="easy" data-field="lives" data-delta="-1">-</button>
+                <input id="ch-easy-lives" class="ch-input" type="number" min="1" max="99" value="5" />
+                <button class="ch-step-btn" type="button" data-diff="easy" data-field="lives" data-delta="1">+</button>
+              </div>
+            </div>
+            <div class="ch-field">
+              <div class="ch-field-head"><span>Timer (sec)</span><span class="ch-fmt" id="ch-easy-timer-fmt">3:00</span></div>
+              <div class="ch-stepper">
+                <button class="ch-step-btn" type="button" data-diff="easy" data-field="timer" data-delta="-15">-</button>
+                <input id="ch-easy-timer" class="ch-input" type="number" min="10" max="3600" step="5" value="180" />
+                <button class="ch-step-btn" type="button" data-diff="easy" data-field="timer" data-delta="15">+</button>
+              </div>
+            </div>
+            <button id="ch-easy-start" class="ch-start-btn" type="button">START EASY</button>
+          </div>
+
+          <div class="ch-card medium" data-diff="medium">
+            <div class="ch-title">MEDIUM</div>
+            <div class="ch-desc">Rooms 7 - 13<br />Sawblades &amp; traps</div>
+            <div class="ch-field">
+              <div class="ch-field-head"><span>Lives</span><span class="ch-fmt" id="ch-medium-lives-fmt">3 ♥</span></div>
+              <div class="ch-stepper">
+                <button class="ch-step-btn" type="button" data-diff="medium" data-field="lives" data-delta="-1">-</button>
+                <input id="ch-medium-lives" class="ch-input" type="number" min="1" max="99" value="3" />
+                <button class="ch-step-btn" type="button" data-diff="medium" data-field="lives" data-delta="1">+</button>
+              </div>
+            </div>
+            <div class="ch-field">
+              <div class="ch-field-head"><span>Timer (sec)</span><span class="ch-fmt" id="ch-medium-timer-fmt">2:00</span></div>
+              <div class="ch-stepper">
+                <button class="ch-step-btn" type="button" data-diff="medium" data-field="timer" data-delta="-15">-</button>
+                <input id="ch-medium-timer" class="ch-input" type="number" min="10" max="3600" step="5" value="120" />
+                <button class="ch-step-btn" type="button" data-diff="medium" data-field="timer" data-delta="15">+</button>
+              </div>
+            </div>
+            <button id="ch-medium-start" class="ch-start-btn" type="button">START MEDIUM</button>
+          </div>
+
+          <div class="ch-card hard" data-diff="hard">
+            <div class="ch-title">HARD</div>
+            <div class="ch-desc">Rooms 14 - 20<br />Brutal gauntlet</div>
+            <div class="ch-field">
+              <div class="ch-field-head"><span>Lives</span><span class="ch-fmt" id="ch-hard-lives-fmt">1 ♥</span></div>
+              <div class="ch-stepper">
+                <button class="ch-step-btn" type="button" data-diff="hard" data-field="lives" data-delta="-1">-</button>
+                <input id="ch-hard-lives" class="ch-input" type="number" min="1" max="99" value="1" />
+                <button class="ch-step-btn" type="button" data-diff="hard" data-field="lives" data-delta="1">+</button>
+              </div>
+            </div>
+            <div class="ch-field">
+              <div class="ch-field-head"><span>Timer (sec)</span><span class="ch-fmt" id="ch-hard-timer-fmt">1:00</span></div>
+              <div class="ch-stepper">
+                <button class="ch-step-btn" type="button" data-diff="hard" data-field="timer" data-delta="-15">-</button>
+                <input id="ch-hard-timer" class="ch-input" type="number" min="10" max="3600" step="5" value="60" />
+                <button class="ch-step-btn" type="button" data-diff="hard" data-field="timer" data-delta="15">+</button>
+              </div>
+            </div>
+            <button id="ch-hard-start" class="ch-start-btn" type="button">START HARD</button>
+          </div>
+        </div>
+        <div class="modal-btn-row">
+          <button id="challenge-reset-btn" class="modal-btn" type="button">Reset Defaults</button>
+          <button id="challenge-close-btn" class="modal-btn primary" type="button">Cancel</button>
+        </div>
+      </div>
+    </div>
 
     <!-- Play Passcode Gate (0000) -->
     <div id="play-pass-overlay" class="overlay-backdrop" role="dialog" aria-modal="true" aria-labelledby="play-pass-title">
